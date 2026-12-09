@@ -1,0 +1,498 @@
+
+"""
+FeelFlix - Main FastAPI Application
+
+Provides API endpoints for:
+- General movie-related conversations
+- Emotion-aware movie recommendations
+- Movie search and details
+- Movie comparisons
+- Database statistics
+- Conversation management
+"""
+
+import logging
+from typing import Optional, Dict, Any
+
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from app.db import test_database_connection
+
+from app.chatbot.chat import (
+    process_chat_message,
+    reset_chat as reset_chat_context,
+)
+
+from app.chatbot.query_parser import parse_user_query
+
+from app.services.recommendation_service import (
+    get_recommendations,
+)
+
+from app.services.response_service import (
+    generate_recommendation_response,
+)
+
+
+# ============================================================
+# 1. LOGGING
+# ============================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================
+# 2. FASTAPI APPLICATION
+# ============================================================
+
+app = FastAPI(
+    title="FeelFlix API",
+    description=(
+        "FeelFlix is an intelligent movie assistant supporting "
+        "emotion-aware recommendations, movie search, movie "
+        "details, comparisons and database-grounded queries."
+    ),
+    version="1.0.0",
+)
+
+
+# ============================================================
+# 3. REQUEST MODELS
+# ============================================================
+
+class ChatRequest(BaseModel):
+    """Incoming chatbot request."""
+
+    message: str = Field(
+        ...,
+        min_length=1,
+        max_length=2000,
+    )
+
+    conversation_context: Optional[Dict[str, Any]] = None
+
+    # Optional filters selected in the Streamlit sidebar.
+    # Existing chat requests remain backward compatible.
+    selected_filters: Optional[Dict[str, Any]] = None
+
+    limit: int = Field(
+        default=5,
+        ge=1,
+        le=20,
+    )
+
+
+class RecommendationRequest(BaseModel):
+    """Direct movie recommendation request."""
+
+    query: str = Field(
+        ...,
+        min_length=1,
+        max_length=2000,
+    )
+
+    limit: int = Field(
+        default=10,
+        ge=1,
+        le=20,
+    )
+
+
+# ============================================================
+# 4. RESPONSE HELPERS
+# ============================================================
+
+def serialize_recommendations(recommendations):
+    """Prepare movie records for JSON responses."""
+
+    serialized = []
+
+    for movie in recommendations:
+
+        if not isinstance(movie, dict):
+            continue
+
+        serialized.append({
+            key: value
+            for key, value in movie.items()
+        })
+
+    return serialized
+
+
+def get_emotion_analysis(parsed_query):
+    """Extract emotion information for the API response."""
+
+    if not isinstance(parsed_query, dict):
+        parsed_query = {}
+
+    extraction = parsed_query.get(
+        "raw_extraction",
+        {},
+    )
+
+    if not isinstance(extraction, dict):
+        extraction = {}
+
+    return {
+        "current_mood": (
+            parsed_query.get("current_emotion")
+            or parsed_query.get("current_mood")
+            or extraction.get("current_emotion")
+        ),
+        "desired_experiences": (
+            parsed_query.get("desired_experiences")
+            or extraction.get("desired_experiences")
+            or []
+        ),
+        "target_mood": (
+            parsed_query.get("target_emotion")
+            or parsed_query.get("target_mood")
+            or extraction.get("target_emotion")
+        ),
+        "emotion_direction": (
+            parsed_query.get("emotion_direction")
+            or extraction.get("emotion_direction")
+        ),
+    }
+
+
+# ============================================================
+# 5. ROOT ENDPOINT
+# ============================================================
+
+@app.get("/")
+def root():
+    """Welcome endpoint."""
+
+    return {
+        "success": True,
+        "application": "FeelFlix",
+        "message": (
+            "Welcome to FeelFlix - Your intelligent movie assistant!"
+        ),
+        "version": "1.0.0",
+        "features": [
+            "Emotion-aware movie recommendations",
+            "Movie search",
+            "Movie details",
+            "Movie comparisons",
+            "Metadata-based filtering",
+            "Database statistics",
+            "Natural language movie conversations",
+        ],
+    }
+
+
+# ============================================================
+# 6. HEALTH CHECK
+# ============================================================
+
+@app.get("/health")
+def health_check():
+    """Check application and database health."""
+
+    try:
+
+        database_connected = test_database_connection()
+
+        return {
+            "success": True,
+            "application": "FeelFlix",
+            "status": (
+                "healthy"
+                if database_connected
+                else "unhealthy"
+            ),
+            "database": (
+                "connected"
+                if database_connected
+                else "disconnected"
+            ),
+        }
+
+    except Exception:
+
+        logger.exception(
+            "Health check failed."
+        )
+
+        return {
+            "success": False,
+            "application": "FeelFlix",
+            "status": "unhealthy",
+            "database": "disconnected",
+        }
+
+
+# ============================================================
+# 7. MAIN CHAT ENDPOINT
+# ============================================================
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+    """
+    Main conversational endpoint.
+
+    Flow:
+
+        User message
+            |
+            v
+        Main chatbot controller
+            |
+            v
+        Query parsing and emotion understanding
+            |
+            v
+        Conversation context
+            |
+            v
+        Request routing
+            |
+            +----> Movie database queries
+            |
+            +----> Emotion-aware recommendations
+            |
+            +----> General conversation
+            |
+            v
+        Response returned to frontend
+    """
+
+    try:
+
+        user_message = request.message.strip()
+
+        if not user_message:
+            raise ValueError(
+                "Message cannot be empty."
+            )
+
+        logger.info(
+            "Received chatbot request."
+        )
+
+        # ----------------------------------------------------
+        # PROCESS THROUGH CENTRAL CHATBOT CONTROLLER
+        # ----------------------------------------------------
+
+        result = process_chat_message(
+            user_message=user_message,
+            conversation_context=request.conversation_context,
+            selected_filters=request.selected_filters or {},
+        )
+
+        if not isinstance(result, dict):
+            raise RuntimeError(
+                "Chatbot returned an invalid response."
+            )
+
+        # ----------------------------------------------------
+        # EXTRACT RESPONSE DATA
+        # ----------------------------------------------------
+
+        parsed_query = result.get(
+            "parsed_query",
+            {},
+        )
+
+        if not isinstance(parsed_query, dict):
+            parsed_query = {}
+
+        response_text = result.get(
+            "response",
+            "I'm sorry, I couldn't process your request.",
+        )
+
+        recommendations = result.get(
+            "recommendations",
+            [],
+        )
+
+        if not isinstance(recommendations, list):
+            recommendations = []
+
+        recommendation_result = result.get(
+            "recommendation_result"
+        )
+
+        database_result = result.get(
+            "database_result"
+        )
+
+        conversation_context = result.get(
+            "conversation_context",
+            request.conversation_context or {},
+        )
+
+        # ----------------------------------------------------
+        # RETURN API RESPONSE
+        # ----------------------------------------------------
+
+        return {
+            "success": result.get(
+                "success",
+                True,
+            ),
+            "message": response_text,
+            "response": response_text,
+
+            "parsed_query": parsed_query,
+
+            "filters_applied": (
+                result.get("recommendation_result", {}).get("filters_applied", {})
+                if isinstance(result.get("recommendation_result"), dict)
+                else {}
+            ),
+
+            "recommendations": serialize_recommendations(
+                recommendations
+            ),
+
+            "total_recommendations": len(
+                recommendations
+            ),
+
+            "recommendation_result": recommendation_result,
+
+            "database_result": database_result,
+
+            "emotion_analysis": get_emotion_analysis(
+                parsed_query
+            ),
+
+            "conversation_context": conversation_context,
+
+            "conversation_summary": result.get(
+                "conversation_summary"
+            ),
+        }
+
+    except ValueError as error:
+
+        logger.warning(
+            "Invalid chat request: %s",
+            error,
+        )
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Chat request failed."
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Something went wrong while processing your request."
+            ),
+        )
+
+
+# ============================================================
+# 8. DIRECT RECOMMENDATION ENDPOINT
+# ============================================================
+
+@app.post("/recommend")
+def recommend(request: RecommendationRequest):
+    """
+    Generate movie recommendations directly.
+
+    This endpoint uses the existing recommendation pipeline
+    without requiring conversation context.
+    """
+
+    try:
+
+        parsed_query = parse_user_query(
+            user_message=request.query,
+        )
+
+        result = get_recommendations(
+            user_query=request.query,
+            parsed_query=parsed_query,
+            limit=request.limit,
+        )
+
+        recommendations = result.get(
+            "recommendations",
+            [],
+        )
+
+        if not isinstance(recommendations, list):
+            recommendations = []
+
+        return {
+            "success": True,
+
+            "recommendations": serialize_recommendations(
+                recommendations
+            ),
+
+            "total_recommendations": len(
+                recommendations
+            ),
+
+            "recommendation_result": result,
+        }
+
+    except ValueError as error:
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error),
+        )
+
+    except Exception:
+
+        logger.exception(
+            "Recommendation request failed."
+        )
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate recommendations.",
+        )
+
+
+# ============================================================
+# 9. RESET CONVERSATION
+# ============================================================
+
+@app.post("/reset-chat")
+def reset_chat():
+    """Reset the current conversation."""
+
+    return {
+        "success": True,
+        "message": "Conversation reset successfully.",
+        "conversation_context": reset_chat_context(),
+    }
+
+
+# ============================================================
+# 10. RUN APPLICATION
+# ============================================================
+
+if __name__ == "__main__":
+
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+    )

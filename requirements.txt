@@ -1,0 +1,39 @@
+
+# Backend API
+fastapi
+uvicorn[standard]
+pydantic
+pydantic-settings
+
+# Gemini AI
+google-genai
+
+# Data processing
+pandas
+numpy
+
+# Database
+sqlalchemy
+psycopg[binary]
+pgvector
+
+# Embeddings and NLP
+sentence-transformers
+torch
+
+# Frontend - Streamlit only
+streamlit
+requests
+
+# Environment configuration
+python-dotenv
+
+# TMDB integration
+tmdbv3api
+
+# HTTP requests and retry handling
+httpx
+tenacity
+
+# Testing
+pytest

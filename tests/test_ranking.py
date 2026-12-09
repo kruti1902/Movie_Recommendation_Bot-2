@@ -1,0 +1,307 @@
+
+from types import SimpleNamespace
+
+from app.services.ranking_service import (
+    calculate_movie_score,
+    rank_movies,
+)
+
+
+def make_movie(
+    title,
+    experiences=None,
+    primary=None,
+    secondary=None,
+    genres=None,
+    intensity=3,
+    rating=8.0,
+    popularity=100,
+    similarity=0.2,
+    ending="happy",
+):
+    return SimpleNamespace(
+        title=title,
+        emotional_experiences=experiences or [],
+        primary_emotions=primary or [],
+        secondary_emotions=secondary or [],
+        genres=genres or [],
+        intensity=intensity,
+        rating=rating,
+        popularity=popularity,
+        similarity_distance=similarity,
+        ending_type=ending,
+    )
+
+
+TEST_CASES = [
+    {
+        "name": "Cute romance",
+        "query": {
+            "desired_experiences": ["cute_romance"],
+            "desired_emotions": ["love"],
+            "genres": ["Romance"],
+        },
+        "good": make_movie(
+            "Cute Love Story",
+            ["cute_romance", "feel_good"],
+            ["love", "happiness"],
+            genres=["Romance", "Comedy"],
+        ),
+        "bad": make_movie(
+            "Dark Thriller",
+            ["suspenseful"],
+            ["fear"],
+            genres=["Thriller"],
+        ),
+    },
+    {
+        "name": "Tearjerker",
+        "query": {
+            "desired_experiences": ["tearjerker"],
+            "desired_emotions": ["sadness"],
+        },
+        "good": make_movie(
+            "Emotional Drama",
+            ["tearjerker"],
+            ["sadness", "love"],
+            genres=["Drama"],
+        ),
+        "bad": make_movie(
+            "Action Thriller",
+            ["suspenseful"],
+            ["fear", "anger"],
+            genres=["Action", "Thriller"],
+        ),
+    },
+    {
+        "name": "Feel-good movie",
+        "query": {
+            "desired_experiences": ["feel_good"],
+            "desired_emotions": ["happiness"],
+        },
+        "good": make_movie(
+            "Happy Journey",
+            ["feel_good", "wholesome"],
+            ["happiness", "hope"],
+            genres=["Comedy", "Drama"],
+        ),
+        "bad": make_movie(
+            "Tragic Story",
+            ["tearjerker", "tragic"],
+            ["sadness", "grief"],
+            genres=["Drama"],
+        ),
+    },
+    {
+        "name": "Comforting movie",
+        "query": {
+            "desired_experiences": ["comforting"],
+            "desired_emotions": ["peace"],
+        },
+        "good": make_movie(
+            "Comforting Story",
+            ["comforting", "relaxing"],
+            ["peace", "hope"],
+        ),
+        "bad": make_movie(
+            "Intense Horror",
+            ["emotionally_intense"],
+            ["fear"],
+            genres=["Horror"],
+        ),
+    },
+    {
+        "name": "Intense thriller",
+        "query": {
+            "desired_experiences": ["suspenseful"],
+            "genres": ["Thriller"],
+            "intensity": 4,
+        },
+        "good": make_movie(
+            "Suspense Thriller",
+            ["suspenseful", "mysterious"],
+            ["fear", "curiosity"],
+            genres=["Thriller"],
+            intensity=4,
+        ),
+        "bad": make_movie(
+            "Light Romance",
+            ["cute_romance", "feel_good"],
+            ["love", "happiness"],
+            genres=["Romance"],
+            intensity=1,
+        ),
+    },
+    {
+        "name": "Scary horror",
+        "query": {
+            "desired_experiences": ["emotionally_intense"],
+            "genres": ["Horror"],
+            "intensity": 4,
+        },
+        "good": make_movie(
+            "Scary Horror",
+            ["emotionally_intense"],
+            ["fear"],
+            genres=["Horror"],
+            intensity=4,
+        ),
+        "bad": make_movie(
+            "Light Comedy",
+            ["feel_good"],
+            ["happiness"],
+            genres=["Comedy"],
+            intensity=1,
+        ),
+    },
+    {
+        "name": "Motivational movie",
+        "query": {
+            "desired_experiences": ["motivational"],
+        },
+        "good": make_movie(
+            "Inspirational Journey",
+            ["motivational", "empowering"],
+            ["hope", "confidence"],
+        ),
+        "bad": make_movie(
+            "Romantic Comedy",
+            ["cute_romance"],
+            ["love", "happiness"],
+            genres=["Romance", "Comedy"],
+        ),
+    },
+    {
+        "name": "Mysterious movie",
+        "query": {
+            "desired_experiences": ["mysterious"],
+        },
+        "good": make_movie(
+            "Hidden Truth",
+            ["mysterious", "suspenseful"],
+            ["curiosity", "fear"],
+            genres=["Thriller"],
+        ),
+        "bad": make_movie(
+            "Feel Good Comedy",
+            ["feel_good"],
+            ["happiness"],
+            genres=["Comedy"],
+        ),
+    },
+    {
+        "name": "Wholesome movie",
+        "query": {
+            "desired_experiences": ["wholesome"],
+        },
+        "good": make_movie(
+            "Family Journey",
+            ["wholesome", "comforting"],
+            ["love", "happiness"],
+            genres=["Drama", "Family"],
+        ),
+        "bad": make_movie(
+            "Dark Revenge",
+            ["revenge_driven"],
+            ["anger"],
+            genres=["Action"],
+        ),
+    },
+    {
+        "name": "Desired emotion over current emotion",
+        "query": {
+            "current_emotions": ["sadness"],
+            "desired_emotions": ["happiness"],
+            "desired_experiences": ["feel_good"],
+        },
+        "good": make_movie(
+            "Uplifting Story",
+            ["feel_good"],
+            ["happiness", "hope"],
+        ),
+        "bad": make_movie(
+            "Sad Story",
+            ["tearjerker"],
+            ["sadness", "grief"],
+        ),
+    },
+    {
+        "name": "Multiple desired emotions",
+        "query": {
+            "desired_emotions": ["love", "happiness"],
+        },
+        "good": make_movie(
+            "Romantic Feel Good",
+            ["feel_good", "cute_romance"],
+            ["love", "happiness"],
+        ),
+        "bad": make_movie(
+            "Dark Suspense",
+            ["suspenseful"],
+            ["fear"],
+        ),
+    },
+    {
+        "name": "Happy ending",
+        "query": {
+            "ending_preference": "happy",
+        },
+        "good": make_movie(
+            "Happy Ending Film",
+            ending="happy",
+        ),
+        "bad": make_movie(
+            "Tragic Ending Film",
+            ending="sad",
+        ),
+    },
+]
+
+
+def run_tests():
+    print("\n========== FEELFLIX RANKING TESTS ==========\n")
+
+    passed = 0
+
+    for case in TEST_CASES:
+        good_score = calculate_movie_score(
+            case["good"], case["query"]
+        )["final_score"]
+
+        bad_score = calculate_movie_score(
+            case["bad"], case["query"]
+        )["final_score"]
+
+        success = good_score > bad_score
+
+        if success:
+            passed += 1
+
+        print(
+            f"{'PASS' if success else 'FAIL'} | "
+            f"{case['name']} | "
+            f"Good: {good_score} | Bad: {bad_score}"
+        )
+
+    print(f"\nResult: {passed}/{len(TEST_CASES)} passed")
+
+    # Check ranking order.
+    movies = [
+        TEST_CASES[1]["bad"],
+        TEST_CASES[1]["good"],
+    ]
+
+    ranked = rank_movies(
+        movies,
+        TEST_CASES[1]["query"],
+        top_k=2,
+    )
+
+    assert ranked[0]["movie"].title == "Emotional Drama"
+
+    print("PASS | Ranking order")
+    print("\n========== TESTS COMPLETED ==========\n")
+
+
+if __name__ == "__main__":
+    run_tests()
