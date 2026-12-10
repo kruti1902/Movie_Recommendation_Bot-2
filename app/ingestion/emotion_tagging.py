@@ -2,23 +2,18 @@
 """
 FeelFlix - Emotion Tagging
 
-Uses Gemini to assign emotional tags and experiences to movies.
-Uses SQLAlchemy table reflection instead of importing a missing Movie model.
+Generates validated emotional metadata using Gemini.
+Preserves existing metadata and processes movies in safe batches.
 """
 
 import json
 import logging
 import re
 
+from time import sleep
 from types import SimpleNamespace
 
-from sqlalchemy import (
-    MetaData,
-    Table,
-    select,
-    update,
-    text,
-)
+from sqlalchemy import MetaData, Table, select, update, text
 
 from app.db import engine
 from app.llm import generate_response
@@ -36,11 +31,12 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-BATCH_LIMIT = 10
+BATCH_LIMIT = 5
+REQUEST_DELAY_SECONDS = 1
 
 TABLE_NAME = "movies"
 
-SUPPORTED_EXPERIENCES = [
+SUPPORTED_EXPERIENCES = {
     "feel_good",
     "cute_romance",
     "intense_romance",
@@ -51,14 +47,23 @@ SUPPORTED_EXPERIENCES = [
     "healing",
     "escapist",
     "motivational",
+    "inspirational",
     "nostalgic",
     "revenge_driven",
     "psychological_thriller",
     "mind_bending",
     "dark_comedy",
     "adventure",
-    "inspirational",
-]
+    "suspenseful",
+    "mysterious",
+    "empowering",
+    "wholesome",
+    "tragic",
+    "playful",
+    "emotionally_intense",
+    "relaxing",
+    "peaceful",
+}
 
 ALLOWED_ENDINGS = {
     "happy",
@@ -68,6 +73,14 @@ ALLOWED_ENDINGS = {
     "hopeful",
     "tragic",
     "unknown",
+}
+
+LIST_FIELDS = {
+    "primary_emotions",
+    "secondary_emotions",
+    "emotional_experiences",
+    "mood_tags",
+    "themes",
 }
 
 METADATA_FIELDS = [
@@ -98,18 +111,13 @@ def get_movies_table():
         autoload_with=engine,
     )
 
-    required_columns = {
-        "id",
-        "title",
-        "primary_emotions",
-        "emotional_experiences",
-    }
+    required_columns = {"id", "title"}
 
     missing = required_columns - set(movies.columns.keys())
 
     if missing:
         raise RuntimeError(
-            "Missing required movies table columns: "
+            "Missing required columns: "
             + ", ".join(sorted(missing))
         )
 
@@ -121,8 +129,6 @@ def get_movies_table():
 # --------------------------------------------------
 
 def get_value(movie, field, default=None):
-    """Safely read a movie field."""
-
     if isinstance(movie, dict):
         return movie.get(field, default)
 
@@ -130,8 +136,6 @@ def get_value(movie, field, default=None):
 
 
 def is_missing(value):
-    """Check whether a metadata value is empty."""
-
     if value is None:
         return True
 
@@ -152,7 +156,7 @@ def is_missing(value):
 
 
 def parse_gemini_json(response):
-    """Extract JSON from Gemini's response."""
+    """Extract JSON from Gemini response."""
 
     if not response:
         raise ValueError("Empty Gemini response.")
@@ -177,11 +181,35 @@ def parse_gemini_json(response):
         )
 
         if not match:
-            raise ValueError(
-                "Gemini did not return valid JSON."
-            )
+            raise ValueError("Invalid Gemini JSON response.")
 
         return json.loads(match.group())
+
+
+def normalize_list(values, allowed=None):
+    """Clean a list and optionally enforce allowed values."""
+
+    if not isinstance(values, list):
+        return []
+
+    cleaned = []
+
+    for value in values:
+        if not isinstance(value, str):
+            continue
+
+        value = value.strip().lower().replace(" ", "_")
+
+        if not value:
+            continue
+
+        if allowed is not None and value not in allowed:
+            continue
+
+        if value not in cleaned:
+            cleaned.append(value)
+
+    return cleaned
 
 
 # --------------------------------------------------
@@ -189,12 +217,11 @@ def parse_gemini_json(response):
 # --------------------------------------------------
 
 def build_emotion_prompt(movie):
-    """Create an emotion-analysis prompt from movie metadata."""
-
-    primary_emotions = get_primary_emotions()
+    """Build an evidence-based emotional analysis prompt."""
 
     title = get_value(movie, "title", "Unknown")
     year = get_value(movie, "release_year", "Unknown")
+
     overview = (
         get_value(movie, "overview")
         or get_value(movie, "storyline")
@@ -204,63 +231,66 @@ def build_emotion_prompt(movie):
     genres = get_value(movie, "genres") or []
     tagline = get_value(movie, "tagline") or "Not available"
 
+    primary_emotions = get_primary_emotions()
+
     return f"""
-You are an expert movie emotion analyst.
+You are a professional movie metadata analyst.
 
-Analyze the movie using the information provided.
+Analyze this movie using ONLY the information supplied.
 
-MOVIE INFORMATION:
-
+MOVIE:
 Title: {title}
 Year: {year}
 Overview: {overview}
 Genres: {genres}
 Tagline: {tagline}
 
-SUPPORTED PRIMARY EMOTIONS:
+ALLOWED PRIMARY EMOTIONS:
 {primary_emotions}
 
-SUPPORTED EMOTIONAL EXPERIENCES:
-{SUPPORTED_EXPERIENCES}
+ALLOWED EMOTIONAL EXPERIENCES:
+{sorted(SUPPORTED_EXPERIENCES)}
 
-INTENSITY SCALE:
+INTENSITY:
 1 = Very mild
 2 = Mild
 3 = Moderate
 4 = Strong
 5 = Very intense
 
-Return ONLY valid JSON:
+Return ONLY valid JSON in this format:
 
 {{
-    "primary_emotions": ["love"],
-    "secondary_emotions": ["happiness", "excitement"],
-    "emotional_experiences": ["cute_romance", "feel_good"],
-    "mood_tags": ["romantic", "uplifting"],
-    "emotional_intensity": 3,
-    "emotional_tone": "warm",
-    "themes": ["love", "relationships"],
+    "primary_emotions": [],
+    "secondary_emotions": [],
+    "emotional_experiences": [],
+    "mood_tags": [],
+    "emotional_intensity": null,
+    "emotional_tone": "unknown",
+    "themes": [],
     "ending_type": "unknown",
     "is_happy_ending": null
 }}
 
-RULES:
+STRICT RULES:
 
-1. Use only supported primary emotions.
-2. Use only supported emotional experiences.
-3. Do not invent movie details.
-4. Base tags on the available overview, storyline, genres and tagline.
-5. Do not assume every romance movie is happy.
-6. Do not assume every sad movie has a tragic ending.
-7. Do not infer an ending from the title or genre.
-8. If information is insufficient, use empty lists.
-9. Do not label a movie as a tearjerker without evidence.
-10. Do not label a movie as inspirational without evidence.
-11. Emotional intensity must be between 1 and 5.
-12. ending_type must be one of:
-    happy, sad, bittersweet, open, hopeful, tragic, unknown.
-13. If the ending is unknown, return null for is_happy_ending.
-14. Return JSON only.
+1. Use only allowed primary emotions.
+2. Use only allowed emotional experiences.
+3. Do not invent movie information.
+4. Use the overview, storyline, genres and tagline as evidence.
+5. Genre alone is not sufficient evidence for a specific emotional experience.
+6. Do not assume romance means cute_romance or feel_good.
+7. Do not assume drama means tearjerker.
+8. Do not assume thriller means psychological_thriller.
+9. Do not assume a movie has a happy ending.
+10. Never guess an ending from the title or genre.
+11. If evidence is insufficient, return empty lists.
+12. If emotional intensity cannot be reasonably estimated, return null.
+13. Intensity must be an integer from 1 to 5 or null.
+14. If the ending is unknown, use ending_type "unknown"
+    and is_happy_ending null.
+15. is_happy_ending must be true, false or null.
+16. Do not include explanations outside JSON.
 """
 
 
@@ -269,63 +299,50 @@ RULES:
 # --------------------------------------------------
 
 def validate_emotion_data(data):
-    """Validate and normalize Gemini's emotional output."""
+    """Validate Gemini output before database updates."""
 
     if not isinstance(data, dict):
-        raise ValueError(
-            "Emotion response must be a JSON object."
-        )
+        raise ValueError("Expected a JSON object.")
 
-    valid_emotions = set(get_primary_emotions())
+    valid_emotions = {
+        str(value).strip().lower()
+        for value in get_primary_emotions()
+    }
 
-    def clean_list(values, allowed=None):
-        if not isinstance(values, list):
-            return []
-
-        cleaned = []
-
-        for value in values:
-            if not isinstance(value, str):
-                continue
-
-            value = (
-                value.strip()
-                .lower()
-                .replace(" ", "_")
-            )
-
-            if value and (
-                allowed is None or value in allowed
-            ):
-                if value not in cleaned:
-                    cleaned.append(value)
-
-        return cleaned
-
-    primary = clean_list(
+    primary = normalize_list(
         data.get("primary_emotions"),
         valid_emotions,
     )
 
-    secondary = clean_list(
+    secondary = normalize_list(
         data.get("secondary_emotions"),
         valid_emotions,
     )
 
-    experiences = clean_list(
+    experiences = normalize_list(
         data.get("emotional_experiences"),
-        set(SUPPORTED_EXPERIENCES),
+        SUPPORTED_EXPERIENCES,
     )
 
-    mood_tags = clean_list(data.get("mood_tags"))
-    themes = clean_list(data.get("themes"))
+    mood_tags = normalize_list(data.get("mood_tags"))
+    themes = normalize_list(data.get("themes"))
 
-    try:
-        intensity = int(data.get("emotional_intensity", 3))
-    except (TypeError, ValueError):
-        intensity = 3
+    raw_intensity = data.get("emotional_intensity")
 
-    intensity = max(1, min(5, intensity))
+    intensity = None
+
+    if raw_intensity is not None:
+        try:
+            numeric_intensity = float(raw_intensity)
+
+            if (
+                numeric_intensity.is_integer()
+                and 1 <= numeric_intensity <= 5
+            ):
+                intensity = int(numeric_intensity)
+
+        except (TypeError, ValueError):
+            intensity = None
 
     ending = data.get("ending_type", "unknown")
 
@@ -342,9 +359,19 @@ def validate_emotion_data(data):
     if not isinstance(happy_ending, bool):
         happy_ending = None
 
+    # Do not accept a happy-ending claim without
+    # an explicitly identified ending.
+    if ending == "unknown":
+        happy_ending = None
+
     tone = data.get("emotional_tone", "unknown")
 
     if not isinstance(tone, str):
+        tone = "unknown"
+
+    tone = tone.strip().lower()
+
+    if not tone:
         tone = "unknown"
 
     return {
@@ -353,7 +380,7 @@ def validate_emotion_data(data):
         "emotional_experiences": experiences,
         "mood_tags": mood_tags,
         "emotional_intensity": intensity,
-        "emotional_tone": tone.strip().lower(),
+        "emotional_tone": tone,
         "themes": themes,
         "ending_type": ending,
         "is_happy_ending": happy_ending,
@@ -365,7 +392,7 @@ def validate_emotion_data(data):
 # --------------------------------------------------
 
 def tag_movie_emotions(movie):
-    """Generate emotional metadata for one movie."""
+    """Generate and validate metadata for one movie."""
 
     prompt = build_emotion_prompt(movie)
 
@@ -382,9 +409,9 @@ def tag_movie_emotions(movie):
 
 def prepare_metadata_update(movie, emotion_data, movies_table):
     """
-    Update only missing metadata fields.
+    Update only missing fields with meaningful values.
 
-    Existing populated values are never overwritten.
+    Existing populated metadata is never overwritten.
     """
 
     updates = {}
@@ -396,50 +423,149 @@ def prepare_metadata_update(movie, emotion_data, movies_table):
 
         existing_value = get_value(movie, field)
 
-        if is_missing(existing_value):
-            new_value = emotion_data.get(field)
+        if not is_missing(existing_value):
+            continue
 
-            if new_value is not None:
-                updates[field] = new_value
+        new_value = emotion_data.get(field)
+
+        if new_value is None:
+            continue
+
+        # Do not save empty lists as successful tags.
+        if field in LIST_FIELDS and not new_value:
+            continue
+
+        # Do not save unknown or unsupported endings.
+        if field == "ending_type" and new_value == "unknown":
+            continue
+
+        if field == "emotional_tone" and new_value == "unknown":
+            continue
+
+        if field == "emotional_intensity":
+            if not isinstance(new_value, int):
+                continue
+
+            if not 1 <= new_value <= 5:
+                continue
+
+        if field == "is_happy_ending":
+            if not isinstance(new_value, bool):
+                continue
+
+        updates[field] = new_value
 
     return updates
 
 
 # --------------------------------------------------
-# DATABASE PROCESSING
+# FIND INCOMPLETE MOVIES
+# --------------------------------------------------
+
+def get_missing_metadata_condition(movies_table):
+    """Build a condition using available metadata columns."""
+
+    conditions = []
+
+    for field in METADATA_FIELDS:
+
+        if field not in movies_table.columns:
+            continue
+
+        if field in LIST_FIELDS:
+            conditions.append(
+                f"""
+                (
+                    {field} IS NULL
+                    OR {field}::text IN ('', '[]', '{{}}', 'null')
+                )
+                """
+            )
+
+        elif field == "emotional_intensity":
+            conditions.append(
+                f"{field} IS NULL"
+            )
+
+        elif field == "is_happy_ending":
+            conditions.append(
+                f"{field} IS NULL"
+            )
+
+        else:
+            conditions.append(
+                f"""
+                (
+                    {field} IS NULL
+                    OR LOWER(TRIM({field}::text))
+                       IN ('', 'unknown', 'null')
+                )
+                """
+            )
+
+    if not conditions:
+        raise RuntimeError("No emotional metadata columns found.")
+
+    return text("(" + " OR ".join(conditions) + ")")
+
+
+def get_source_information_condition(movies_table):
+    """Avoid selecting movies with no descriptive information."""
+
+    source_fields = [
+        "overview",
+        "storyline",
+        "tagline",
+    ]
+
+    conditions = []
+
+    for field in source_fields:
+        if field in movies_table.columns:
+            conditions.append(
+                f"NULLIF(TRIM(COALESCE({field}::text, '')), '') IS NOT NULL"
+            )
+
+    if not conditions:
+        raise RuntimeError(
+            "No movie description columns found."
+        )
+
+    return text("(" + " OR ".join(conditions) + ")")
+
+
+# --------------------------------------------------
+# PROCESS MOVIES
 # --------------------------------------------------
 
 def process_emotion_tagging(limit=BATCH_LIMIT):
-    """Process a configurable batch of existing movies."""
+    """Process a safe batch of movies."""
 
     if not isinstance(limit, int) or limit <= 0:
-        raise ValueError(
-            "limit must be a positive integer."
-        )
+        raise ValueError("limit must be a positive integer.")
 
     movies_table = get_movies_table()
 
+    missing_condition = get_missing_metadata_condition(
+        movies_table
+    )
+
+    source_condition = get_source_information_condition(
+        movies_table
+    )
+
     processed = 0
+    partially_tagged = 0
     failed = 0
     skipped = 0
     quota_exhausted = False
 
-    # Select rows with missing emotional metadata.
-    missing_condition = text(
-        """
-        (
-            primary_emotions IS NULL
-            OR primary_emotions::text IN ('', '[]', '{}', 'null')
-            OR emotional_experiences IS NULL
-            OR emotional_experiences::text IN ('', '[]', '{}', 'null')
-        )
-        """
-    )
-
     with engine.connect() as connection:
+
         movies = connection.execute(
             select(movies_table)
             .where(missing_condition)
+            .where(source_condition)
             .order_by(movies_table.c.id)
             .limit(limit)
         ).mappings().all()
@@ -449,17 +575,36 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
         len(movies),
     )
 
-    for row in movies:
+    for index, row in enumerate(movies):
 
         movie = SimpleNamespace(**dict(row))
 
         try:
             logger.info(
-                "Tagging movie: %s",
+                "Tagging movie %s: %s",
+                index + 1,
                 movie.title,
             )
 
             emotion_data = tag_movie_emotions(movie)
+
+            # A movie must receive at least one meaningful
+            # emotional label to count as successfully tagged.
+            has_emotional_labels = bool(
+                emotion_data["primary_emotions"]
+                or emotion_data["secondary_emotions"]
+                or emotion_data["emotional_experiences"]
+            )
+
+            if not has_emotional_labels:
+                skipped += 1
+
+                logger.warning(
+                    "Insufficient emotional evidence: %s",
+                    movie.title,
+                )
+
+                continue
 
             updates = prepare_metadata_update(
                 movie,
@@ -471,7 +616,6 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
                 skipped += 1
                 continue
 
-            # Commit each movie independently.
             with engine.begin() as connection:
                 connection.execute(
                     update(movies_table)
@@ -483,10 +627,17 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
 
             processed += 1
 
+            if len(updates) < len(METADATA_FIELDS):
+                partially_tagged += 1
+
             logger.info(
-                "Successfully tagged: %s",
+                "Successfully tagged: %s | Fields updated: %s",
                 movie.title,
+                len(updates),
             )
+
+            if index < len(movies) - 1:
+                sleep(REQUEST_DELAY_SECONDS)
 
         except Exception as error:
 
@@ -498,8 +649,7 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
                 quota_exhausted = True
 
                 logger.error(
-                    "Gemini quota exhausted. "
-                    "Stopping processing."
+                    "Gemini quota exhausted. Stopping batch."
                 )
 
                 break
@@ -512,17 +662,21 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
     print("\n========== EMOTION TAGGING SUMMARY ==========")
     print("Selected movies:", len(movies))
     print("Successfully tagged:", processed)
+    print("Partially tagged:", partially_tagged)
     print("Skipped:", skipped)
     print("Failed:", failed)
 
     if quota_exhausted:
         print("Status: STOPPED - Gemini quota exhausted")
+    else:
+        print("Status: BATCH COMPLETED")
 
     print("==============================================")
 
     return {
         "selected": len(movies),
         "processed": processed,
+        "partially_tagged": partially_tagged,
         "skipped": skipped,
         "failed": failed,
         "quota_exhausted": quota_exhausted,
