@@ -2,16 +2,10 @@
 """
 FeelFlix - Database Models
 
-This file defines the structure of movie records
-stored in PostgreSQL.
+Defines the Movie model used by the FeelFlix application.
 
-Each movie contains:
-1. Basic movie information
-2. Genre and storyline
-3. Emotional experiences
-4. Mood and intensity tags
-5. Movie embeddings for semantic RAG retrieval
-6. TMDB metadata
+Uses SQLAlchemy ORM and PostgreSQL pgvector
+for storing and retrieving movie embeddings.
 """
 
 from datetime import datetime
@@ -28,6 +22,7 @@ from sqlalchemy import (
     Text,
     JSON,
     Index,
+    func,
 )
 
 from sqlalchemy.orm import Mapped, mapped_column
@@ -36,49 +31,53 @@ from app.db import Base
 from app.config import settings
 
 
-# =====================================================
-# 1. MOVIE DATABASE TABLE
-# =====================================================
+# --------------------------------------------------
+# MOVIE MODEL
+# --------------------------------------------------
 
 class Movie(Base):
+    """
+    Movie database model.
+
+    Stores movie information, emotional metadata,
+    recommendation attributes and vector embeddings.
+    """
 
     __tablename__ = "movies"
 
-    # -------------------------------------------------
+    # --------------------------------------------------
     # PRIMARY KEY
-    # -------------------------------------------------
+    # --------------------------------------------------
 
     id: Mapped[int] = mapped_column(
         Integer,
         primary_key=True,
-        autoincrement=True,
+        index=True,
     )
 
-    # -------------------------------------------------
+    # --------------------------------------------------
     # BASIC MOVIE INFORMATION
-    # -------------------------------------------------
+    # --------------------------------------------------
 
     title: Mapped[str] = mapped_column(
-        String(255),
+        String(500),
         nullable=False,
         index=True,
     )
 
     original_title: Mapped[Optional[str]] = mapped_column(
-        String(255),
+        String(500),
         nullable=True,
     )
 
     release_year: Mapped[Optional[int]] = mapped_column(
         Integer,
         nullable=True,
-        index=True,
     )
 
     language: Mapped[Optional[str]] = mapped_column(
-        String(100),
+        String(50),
         nullable=True,
-        index=True,
     )
 
     original_language: Mapped[Optional[str]] = mapped_column(
@@ -86,9 +85,9 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
+    # --------------------------------------------------
     # MOVIE DESCRIPTION
-    # -------------------------------------------------
+    # --------------------------------------------------
 
     overview: Mapped[Optional[str]] = mapped_column(
         Text,
@@ -101,20 +100,20 @@ class Movie(Base):
     )
 
     tagline: Mapped[Optional[str]] = mapped_column(
-        String(500),
+        Text,
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # GENRE AND MOVIE DETAILS
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # GENRES AND KEYWORDS
+    # --------------------------------------------------
 
-    genres: Mapped[Optional[list]] = mapped_column(
+    genres: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
 
-    keywords: Mapped[Optional[list]] = mapped_column(
+    keywords: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
@@ -129,26 +128,26 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # EMOTION ENGINE INFORMATION
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # EMOTIONAL METADATA
+    # --------------------------------------------------
 
-    primary_emotions: Mapped[Optional[list]] = mapped_column(
+    primary_emotions: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
 
-    secondary_emotions: Mapped[Optional[list]] = mapped_column(
+    secondary_emotions: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
 
-    emotional_experiences: Mapped[Optional[list]] = mapped_column(
+    emotional_experiences: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
 
-    mood_tags: Mapped[Optional[list]] = mapped_column(
+    mood_tags: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
@@ -163,11 +162,11 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # STORY AND ENDING PREFERENCES
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # THEMES AND ENDING INFORMATION
+    # --------------------------------------------------
 
-    themes: Mapped[Optional[list]] = mapped_column(
+    themes: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
@@ -182,9 +181,9 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # MOVIE RATINGS AND POPULARITY
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # RATINGS AND POPULARITY
+    # --------------------------------------------------
 
     rating: Mapped[Optional[float]] = mapped_column(
         Float,
@@ -201,16 +200,19 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # TMDB INFORMATION
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # EXTERNAL MOVIE IDENTIFIERS
+    # --------------------------------------------------
 
     tmdb_id: Mapped[Optional[int]] = mapped_column(
         Integer,
-        unique=True,
         nullable=True,
-        index=True,
+        unique=True,
     )
+
+    # --------------------------------------------------
+    # MOVIE IMAGES
+    # --------------------------------------------------
 
     poster_path: Mapped[Optional[str]] = mapped_column(
         String(500),
@@ -222,68 +224,85 @@ class Movie(Base):
         nullable=True,
     )
 
-    # -------------------------------------------------
+    # --------------------------------------------------
     # STREAMING INFORMATION
-    # -------------------------------------------------
+    # --------------------------------------------------
 
-    streaming_providers: Mapped[Optional[list]] = mapped_column(
+    streaming_providers: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
     )
 
     streaming_region: Mapped[Optional[str]] = mapped_column(
-        String(50),
+        String(20),
         nullable=True,
     )
 
     streaming_checked_at: Mapped[Optional[datetime]] = mapped_column(
-        DateTime,
+        DateTime(timezone=True),
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # RAG EMBEDDING
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # SENTENCE TRANSFORMER EMBEDDINGS
+    # --------------------------------------------------
 
-    embedding: Mapped[Optional[list]] = mapped_column(
+    embedding = mapped_column(
         Vector(settings.EMBEDDING_DIMENSION),
         nullable=True,
     )
 
-    # -------------------------------------------------
-    # DATA SOURCE AND TIMESTAMPS
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # DATA SOURCE
+    # --------------------------------------------------
 
     data_source: Mapped[Optional[str]] = mapped_column(
         String(100),
         nullable=True,
     )
 
+    # --------------------------------------------------
+    # TIMESTAMPS
+    # --------------------------------------------------
+
     created_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
+        DateTime(timezone=True),
         nullable=False,
+        server_default=func.now(),
     )
 
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime,
-        default=datetime.utcnow,
-        onupdate=datetime.utcnow,
+        DateTime(timezone=True),
         nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
     )
 
-    # -------------------------------------------------
-    # TABLE INDEXES
-    # -------------------------------------------------
+    # --------------------------------------------------
+    # DATABASE INDEXES
+    # --------------------------------------------------
 
     __table_args__ = (
-        Index("ix_movies_language_year", "language", "release_year"),
-        Index("ix_movies_rating", "rating"),
+        Index(
+            "idx_movies_language_year",
+            "language",
+            "release_year",
+        ),
+        Index(
+            "idx_movies_rating",
+            "rating",
+        ),
     )
+
+    # --------------------------------------------------
+    # REPRESENTATION
+    # --------------------------------------------------
 
     def __repr__(self):
         return (
-            f"<Movie(id={self.id}, "
+            f"<Movie("
+            f"id={self.id}, "
             f"title='{self.title}', "
-            f"year={self.release_year})>"
+            f"year={self.release_year}"
+            f")>"
         )

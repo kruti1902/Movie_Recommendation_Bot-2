@@ -899,3 +899,160 @@ if __name__ == "__main__":
         )
 
     print("\n========== CLEANING COMPLETED ==========\n")
+
+    
+# ============================================================
+# 21. VALIDATE POSTER URLS
+# ============================================================
+
+def validate_poster_urls(dataframe):
+    """
+    Validate poster URLs without downloading images.
+
+    Keeps only HTTP/HTTPS URLs.
+    Invalid or missing URLs become None.
+    """
+
+    dataframe = dataframe.copy()
+
+    if "poster_path" not in dataframe.columns:
+        return dataframe
+
+    def is_valid_url(value):
+        value = clean_text(value)
+
+        if value is None:
+            return None
+
+        if re.match(r"^https?://", value, flags=re.IGNORECASE):
+            return value
+
+        return None
+
+    dataframe["poster_path"] = (
+        dataframe["poster_path"].apply(is_valid_url)
+    )
+
+    return dataframe
+
+
+# ============================================================
+# 22. CLEAN TMDB KAGGLE DATASET
+# ============================================================
+
+def clean_mymoviedb_dataset(
+    file_path="datasets/raw/mymoviedb.csv",
+    save_processed=True,
+):
+    """
+    Clean the additional MyMovieDB CSV dataset.
+
+    Original CSV is never modified.
+
+    Returns:
+        Cleaned Pandas DataFrame.
+    """
+
+    file_path = Path(file_path)
+
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Dataset not found: {file_path}"
+        )
+
+    logger.info("Loading MyMovieDB dataset: %s", file_path)
+
+    try:
+        raw_dataframe = pd.read_csv(
+            file_path,
+            engine="python",
+            on_bad_lines="warn",
+            encoding="utf-8",
+        )
+
+    except UnicodeDecodeError:
+        raw_dataframe = pd.read_csv(
+            file_path,
+            engine="python",
+            on_bad_lines="warn",
+            encoding="latin-1",
+        )
+
+    original_rows = len(raw_dataframe)
+
+    # Use the existing cleaning pipeline.
+    cleaned_dataframe = clean_dataset(
+        raw_dataframe,
+        dataset_name="mymoviedb",
+    )
+
+    # Validate poster URLs.
+    cleaned_dataframe = validate_poster_urls(
+        cleaned_dataframe
+    )
+
+    # Preserve valid release dates and years.
+    cleaned_dataframe["release_date"] = pd.to_datetime(
+        cleaned_dataframe["release_date"],
+        errors="coerce",
+    )
+
+    # Keep source information.
+    cleaned_dataframe["data_source"] = "mymoviedb"
+
+    # Generate cleaning report.
+    report = {
+        "original_records": original_rows,
+        "cleaned_records": len(cleaned_dataframe),
+        "removed_records": (
+            original_rows - len(cleaned_dataframe)
+        ),
+        "valid_posters": int(
+            cleaned_dataframe["poster_path"].notna().sum()
+        ),
+        "missing_overviews": int(
+            cleaned_dataframe["overview"].isna().sum()
+        ),
+        "missing_genres": int(
+            cleaned_dataframe["genres"].isna().sum()
+        ),
+        "missing_ratings": int(
+            cleaned_dataframe["rating"].isna().sum()
+        ),
+        "duplicate_title_year": int(
+            cleaned_dataframe.duplicated(
+                ["title", "release_year"]
+            ).sum()
+        ),
+    }
+
+    print("\n========== MYMOVIEDB CLEANING REPORT ==========")
+
+    for key, value in report.items():
+        print(f"{key}: {value}")
+
+    # Save only to processed directory.
+    if save_processed:
+
+        output_directory = Path("datasets/processed")
+        output_directory.mkdir(
+            parents=True,
+            exist_ok=True,
+        )
+
+        output_path = (
+            output_directory / "mymoviedb_cleaned.csv"
+        )
+
+        cleaned_dataframe.to_csv(
+            output_path,
+            index=False,
+        )
+
+        logger.info(
+            "Cleaned dataset saved to %s",
+            output_path,
+        )
+
+    return cleaned_dataframe
+

@@ -186,6 +186,9 @@ def prepare_movie_record(row, model_columns):
             except (ValueError, TypeError, OverflowError):
                 value = None
 
+            if model_field == "runtime" and value is not None and value <= 0:
+                value = None
+
         elif model_field in {
             "rating",
             "popularity",

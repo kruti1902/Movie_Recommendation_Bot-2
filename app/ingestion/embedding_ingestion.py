@@ -129,8 +129,9 @@ def generate_movie_embedding(movie, model=None):
 # PROCESS MOVIES IN BATCHES
 # --------------------------------------------------
 
+
 def process_embedding_ingestion(batch_size=BATCH_SIZE):
-    """Generate embeddings for movies without embeddings."""
+    """Generate embeddings for movies without embeddings in safe batches."""
 
     db_generator = get_db()
     db = next(db_generator)
@@ -138,42 +139,49 @@ def process_embedding_ingestion(batch_size=BATCH_SIZE):
     processed = 0
     failed = 0
     skipped = 0
+    total = db.query(Movie).filter(
+        Movie.embedding.is_(None)
+    ).count()
 
     try:
         model = get_embedding_model()
-
-        movies = (
-            db.query(Movie)
-            .filter(Movie.embedding.is_(None))
-            .order_by(Movie.id)
-            .all()
-        )
-
-        total = len(movies)
 
         logger.info(
             "Movies requiring embeddings: %s",
             total
         )
 
-        for start in range(0, total, batch_size):
+        last_id = 0
 
-            batch = movies[start:start + batch_size]
+        while True:
+            movies = (
+                db.query(Movie)
+                .filter(
+                    Movie.embedding.is_(None),
+                    Movie.id > last_id
+                )
+                .order_by(Movie.id)
+                .limit(batch_size)
+                .all()
+            )
+
+            if not movies:
+                break
+
+            last_id = movies[-1].id
 
             valid_movies = []
             valid_texts = []
 
-            for movie in batch:
+            for movie in movies:
                 text = build_movie_embedding_text(movie)
 
                 if not text:
                     skipped += 1
-
                     logger.warning(
                         "Skipping empty movie: %s",
                         movie.title
                     )
-
                     continue
 
                 valid_movies.append(movie)
@@ -204,23 +212,25 @@ def process_embedding_ingestion(batch_size=BATCH_SIZE):
                     movie.embedding = vector
 
                 db.commit()
-
                 processed += len(valid_movies)
-
-                logger.info(
-                    "Completed: %s / %s",
-                    processed,
-                    total
-                )
 
             except Exception:
                 db.rollback()
-
                 failed += len(valid_movies)
 
                 logger.exception(
-                    "Embedding batch failed at row %s",
-                    start
+                    "Embedding batch failed at movie ID %s",
+                    last_id
+                )
+
+            if (processed + failed + skipped) % 320 == 0:
+                logger.info(
+                    "Progress: %s / %s | Success: %s | Failed: %s | Skipped: %s",
+                    processed + failed + skipped,
+                    total,
+                    processed,
+                    failed,
+                    skipped
                 )
 
         print("\n========== EMBEDDING INGESTION SUMMARY ==========")
@@ -233,6 +243,7 @@ def process_embedding_ingestion(batch_size=BATCH_SIZE):
     finally:
         db.close()
         db_generator.close()
+
 
 
 # --------------------------------------------------

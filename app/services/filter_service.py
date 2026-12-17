@@ -3,17 +3,55 @@
 FeelFlix - Filter Service
 
 Filters retrieved movies according to user preferences.
+Supports both SQLAlchemy movie objects and dictionary records.
 """
 
 import logging
 import re
+from collections.abc import Mapping
 
 
 logger = logging.getLogger(__name__)
 
 
 # --------------------------------------------------
-# HELPER FUNCTIONS
+# FIELD ACCESS
+# --------------------------------------------------
+
+FIELD_ALIASES = {
+    "release_year": ("release_year", "year"),
+    "language": ("language", "original_language"),
+    "runtime": ("runtime", "runtime_minutes"),
+    "rating": ("rating", "vote_average"),
+    "content_rating": ("content_rating", "certification"),
+    "storyline": ("storyline", "overview", "description"),
+    "streaming_providers": (
+        "streaming_providers",
+        "watch_providers",
+        "providers",
+    ),
+}
+
+
+def get_movie_value(movie, field, default=None):
+    """Read a field from either a dictionary or movie object."""
+
+    fields = FIELD_ALIASES.get(field, (field,))
+
+    for name in fields:
+        if isinstance(movie, Mapping):
+            value = movie.get(name)
+        else:
+            value = getattr(movie, name, None)
+
+        if value is not None:
+            return value
+
+    return default
+
+
+# --------------------------------------------------
+# NORMALIZATION
 # --------------------------------------------------
 
 def normalize_text(value):
@@ -55,11 +93,9 @@ def normalize_list(value):
 
 
 def get_movie_list(movie, field):
-    """Safely retrieve a list field from a movie."""
+    """Safely retrieve a normalized list field."""
 
-    value = getattr(movie, field, None)
-
-    return normalize_list(value)
+    return normalize_list(get_movie_value(movie, field))
 
 
 def get_movie_text(movie):
@@ -78,7 +114,7 @@ def get_movie_text(movie):
     values = []
 
     for field in fields:
-        value = getattr(movie, field, None)
+        value = get_movie_value(movie, field)
 
         if value:
             values.append(str(value))
@@ -107,10 +143,19 @@ def get_preference(parsed_query, key, default=None):
 
     value = parsed_query.get(key)
 
-    if value is None:
-        return default
+    return default if value is None else value
 
-    return value
+
+def get_first_preference(parsed_query, keys, default=None):
+    """Return the first available preference from alternative keys."""
+
+    for key in keys:
+        value = get_preference(parsed_query, key)
+
+        if value is not None:
+            return value
+
+    return default
 
 
 # --------------------------------------------------
@@ -123,29 +168,35 @@ def matches_language(movie, language):
     if not language:
         return True
 
+    language_aliases = {
+        "english": {"english", "en"},
+        "hindi": {"hindi", "hi"},
+        "french": {"french", "fr"},
+        "spanish": {"spanish", "es"},
+        "german": {"german", "de"},
+        "japanese": {"japanese", "ja"},
+        "korean": {"korean", "ko"},
+        "chinese": {"chinese", "zh"},
+        "tamil": {"tamil", "ta"},
+        "telugu": {"telugu", "te"},
+        "malayalam": {"malayalam", "ml"},
+        "bengali": {"bengali", "bn"},
+        "marathi": {"marathi", "mr"},
+    }
+
     requested = normalize_text(language)
-
-    movie_languages = [
-        getattr(movie, "language", None),
-        getattr(movie, "original_language", None),
-    ]
-
-    known_languages = [
-        normalize_text(value)
-        for value in movie_languages
-        if value
-    ]
-
-    # Unknown language metadata is not treated as a mismatch.
-    if not known_languages:
-        return True
-
-    return any(
-        requested == value
-        or requested in value
-        or value in requested
-        for value in known_languages
+    requested_values = language_aliases.get(
+        requested, {requested}
     )
+
+    movie_language = get_movie_value(movie, "language")
+
+    if not movie_language:
+        return False
+
+    known_languages = set(normalize_list(movie_language))
+
+    return bool(requested_values.intersection(known_languages))
 
 
 # --------------------------------------------------
@@ -163,15 +214,24 @@ def matches_genres(movie, requested_genres):
     movie_genres = get_movie_list(movie, "genres")
 
     if not movie_genres:
-        return True
+        return False
 
-    return any(
-        requested_genre == movie_genre
-        or requested_genre in movie_genre
-        or movie_genre in requested_genre
-        for requested_genre in requested
-        for movie_genre in movie_genres
-    )
+    genre_aliases = {
+        "sci fi": {"sci fi", "science fiction"},
+        "science fiction": {"sci fi", "science fiction"},
+        "rom com": {"rom com", "romantic comedy"},
+        "romantic comedy": {"rom com", "romantic comedy"},
+    }
+
+    for requested_genre in requested:
+        accepted_names = genre_aliases.get(
+            requested_genre, {requested_genre}
+        )
+
+        if accepted_names.intersection(movie_genres):
+            return True
+
+    return False
 
 
 # --------------------------------------------------
@@ -184,82 +244,78 @@ def matches_release_year(
     min_year=None,
     max_year=None,
 ):
-    """Check the requested release year or year range."""
+    """Check exact release year or requested year range."""
 
-    movie_year = getattr(movie, "release_year", None)
+    if (
+        release_year is None
+        and min_year is None
+        and max_year is None
+    ):
+        return True
+
+    movie_year = get_movie_value(movie, "release_year")
 
     if movie_year is None:
-        return True
+        return False
 
     try:
         movie_year = int(movie_year)
 
         if release_year is not None:
-
             if isinstance(release_year, (list, tuple)):
-
                 if len(release_year) != 2:
-                    return True
+                    return False
 
                 start_year, end_year = release_year
 
-                if not (
-                    int(start_year)
-                    <= movie_year
-                    <= int(end_year)
-                ):
+                if not int(start_year) <= movie_year <= int(end_year):
                     return False
 
             elif movie_year != int(release_year):
                 return False
 
-        if min_year is not None:
-            if movie_year < int(min_year):
-                return False
+        if min_year is not None and movie_year < int(min_year):
+            return False
 
-        if max_year is not None:
-            if movie_year > int(max_year):
-                return False
+        if max_year is not None and movie_year > int(max_year):
+            return False
 
         return True
 
     except (TypeError, ValueError):
-        logger.warning("Invalid release year preference.")
-        return True
+        logger.warning("Invalid release year or movie year.")
+        return False
 
 
 # --------------------------------------------------
 # RUNTIME FILTER
 # --------------------------------------------------
 
-def matches_runtime(
-    movie,
-    max_runtime=None,
-    min_runtime=None,
-):
+def matches_runtime(movie, max_runtime=None, min_runtime=None):
     """Check movie duration preferences."""
 
-    runtime = getattr(movie, "runtime", None)
+    if max_runtime is None and min_runtime is None:
+        return True
+
+    runtime = get_movie_value(movie, "runtime")
 
     if runtime is None:
-        return True
+        return False
 
     try:
         runtime = int(runtime)
 
-        if max_runtime is not None:
-            if runtime > int(max_runtime):
-                return False
+        if max_runtime is not None and runtime > int(max_runtime):
+            return False
 
-        if min_runtime is not None:
-            if runtime < int(min_runtime):
-                return False
+        if min_runtime is not None and runtime < int(min_runtime):
+            return False
 
         return True
 
     except (TypeError, ValueError):
-        logger.warning("Invalid runtime preference.")
-        return True
+        logger.warning("Invalid runtime or runtime preference.")
+        return False
 
 
 # --------------------------------------------------
@@ -272,11 +328,10 @@ def matches_rating(movie, min_rating=None, max_rating=None):
     if min_rating is None and max_rating is None:
         return True
 
-    rating = getattr(movie, "rating", None)
+    rating = get_movie_value(movie, "rating")
 
-    # Preserve the existing policy: missing metadata is not a mismatch.
     if rating is None:
-        return True
+        return False
 
     try:
         rating = float(rating)
@@ -290,28 +345,32 @@ def matches_rating(movie, min_rating=None, max_rating=None):
         return True
 
     except (TypeError, ValueError):
-        logger.warning("Invalid rating preference.")
-        return True
+        logger.warning("Invalid rating or rating preference.")
+        return False
 
 
 # --------------------------------------------------
-# ADDITIONAL METADATA FILTERS
+# TEXT AND METADATA FILTERS
 # --------------------------------------------------
 
 def matches_text_field(movie, field, requested_values):
-    """Match one or more requested values against a movie text/list field."""
+    """Match requested values against a movie text/list field."""
 
     requested = normalize_list(requested_values)
+
     if not requested:
         return True
 
-    value = getattr(movie, field, None)
+    value = get_movie_value(movie, field)
+
+    # An explicit requirement must be verifiable.
     if value is None:
-        return True
+        return False
 
     actual_values = normalize_list(value)
+
     if not actual_values:
-        actual_values = [normalize_text(value)]
+        return False
 
     return any(
         requested_value == actual_value
@@ -323,43 +382,55 @@ def matches_text_field(movie, field, requested_values):
 
 
 def matches_content_rating(movie, content_rating=None):
-    """Match the requested content certificate/rating."""
+    """Match the requested movie certificate."""
 
     if not content_rating:
         return True
 
-    actual = normalize_text(getattr(movie, "content_rating", None))
-    if not actual:
-        return True
-
-    requested_values = normalize_list(content_rating)
-    return any(
-        requested == actual
-        or requested in actual
-        for requested in requested_values
+    actual = normalize_text(
+        get_movie_value(movie, "content_rating")
     )
+
+    if not actual:
+        return False
+
+    return actual in normalize_list(content_rating)
+
+
+def to_boolean(value):
+    """Convert common boolean representations to bool."""
+
+    if isinstance(value, bool):
+        return value
+
+    if isinstance(value, str):
+        normalized = normalize_text(value)
+
+        if normalized in {"true", "1", "yes", "y"}:
+            return True
+
+        if normalized in {"false", "0", "no", "n"}:
+            return False
+
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+
+    return None
 
 
 def matches_boolean_preference(movie, field, requested_value):
-    """Match a boolean movie field when the user explicitly requests it."""
+    """Match a boolean movie field."""
 
     if requested_value is None:
         return True
 
-    actual = getattr(movie, field, None)
-    if actual is None:
-        return True
+    expected = to_boolean(requested_value)
+    actual = to_boolean(get_movie_value(movie, field))
 
-    if isinstance(actual, str):
-        normalized = normalize_text(actual)
-        if normalized in {"true", "1", "yes", "y"}:
-            actual = True
-        elif normalized in {"false", "0", "no", "n"}:
-            actual = False
-        else:
-            return True
+    if expected is None or actual is None:
+        return False
 
-    return bool(actual) is bool(requested_value)
+    return actual == expected
 
 
 # --------------------------------------------------
@@ -378,78 +449,98 @@ def matches_ending(movie, ending_preference=None):
         return True
 
     ending = normalize_text(
-        getattr(movie, "ending_type", None)
+        get_movie_value(movie, "ending_type")
     )
 
-    is_happy_ending = getattr(
-        movie,
-        "is_happy_ending",
-        None,
-    )
+    is_happy = get_movie_value(movie, "is_happy_ending")
 
-    # Use the explicit boolean field when the user
-    # specifically requests a happy ending.
     if requested in {"happy", "happy ending"}:
+        if is_happy is not None:
+            return matches_boolean_preference(
+                movie, "is_happy_ending", True
+            )
 
-        if is_happy_ending is not None:
-            return is_happy_ending is True
-
-        if not ending:
+        # Unknown ending metadata should not automatically exclude a movie.
+        # Known non-happy endings are still rejected.
+        if ending in {"", "unknown", "none", "null"}:
             return True
 
         return ending in {
             "happy",
             "happy ending",
             "hopeful",
+            "hopeful ending",
             "positive",
         }
 
     if not ending:
-        return True
+        return False
 
     ending_aliases = {
-        "sad": {"sad", "tragic", "tragic ending"},
-        "tragic": {"sad", "tragic", "tragic ending"},
+        "sad": {"sad", "sad ending", "tragic", "tragic ending"},
+        "tragic": {"sad", "sad ending", "tragic", "tragic ending"},
         "bittersweet": {"bittersweet", "mixed"},
         "open": {"open", "open ending"},
         "hopeful": {"hopeful", "hopeful ending", "positive"},
     }
 
-    accepted_endings = ending_aliases.get(
-        requested,
-        {requested},
-    )
+    accepted = ending_aliases.get(requested, {requested})
 
-    return ending in accepted_endings
+    return ending in accepted
 
 
 # --------------------------------------------------
-# EMOTIONAL EXPERIENCE FILTER
+# EMOTIONAL EXPERIENCE FILTERS
 # --------------------------------------------------
 
-def matches_emotional_experience(movie, experiences):
-    """Check whether a movie matches desired experiences."""
+def matches_experience_compatibility(movie, experiences):
+    """Prevent conflicting genres for selected experiences."""
+
+    requested = set(normalize_list(experiences))
+    movie_genres = set(get_movie_list(movie, "genres"))
+
+    comforting_experiences = {
+        "comforting",
+        "healing",
+        "peaceful",
+        "calming",
+        "relaxing",
+    }
+
+    if requested.intersection(comforting_experiences):
+        if "horror" in movie_genres:
+            return False
+
+    return True
+
+
+def matches_emotional_experiences(movie, experiences):
+    """Match desired emotional experiences."""
 
     requested = normalize_list(experiences)
 
     if not requested:
         return True
 
-    movie_experiences = get_movie_list(
-        movie,
-        "emotional_experiences",
-    )
+    actual = get_movie_list(movie, "emotional_experiences")
 
-    # Untagged movies remain eligible until emotion tagging
-    # has been completed.
-    if not movie_experiences:
+    # Keep untagged movies eligible until emotion tagging is complete.
+    if not actual:
         return True
 
-    return any(
-        experience == movie_experience
-        for experience in requested
-        for movie_experience in movie_experiences
-    )
+    aliases = {
+        "feel good": {"feel good", "feelgood", "uplifting"},
+        "heartbreaking": {"heartbreaking", "heart broken"},
+        "romantic": {"romantic", "romance"},
+    }
+
+    for item in requested:
+        accepted = aliases.get(item, {item})
+
+        if accepted.intersection(actual):
+            return True
+
+    return False
 
 
 # --------------------------------------------------
@@ -464,13 +555,13 @@ def matches_desired_emotions(movie, emotions):
     if not requested:
         return True
 
-    movie_emotions = (
+    actual = (
         get_movie_list(movie, "primary_emotions")
         + get_movie_list(movie, "secondary_emotions")
     )
 
-    # Keep untagged movies eligible until tagging is complete.
-    if not movie_emotions:
+    # Untagged movies remain eligible while tagging is incomplete.
+    if not actual:
         return True
 
     return any(
@@ -478,7 +569,7 @@ def matches_desired_emotions(movie, emotions):
         or emotion in movie_emotion
         or movie_emotion in emotion
         for emotion in requested
-        for movie_emotion in movie_emotions
+        for movie_emotion in actual
     )
 
 
@@ -495,11 +586,24 @@ def matches_avoid_preferences(movie, avoid_preferences):
         return True
 
     movie_text = get_movie_text(movie)
-
-    return not any(
-        term in movie_text
-        for term in avoided
+    ending = normalize_text(
+        get_movie_value(movie, "ending_type")
     )
+
+    ending_aliases = {
+        "sad ending": {"sad", "sad ending", "tragic", "tragic ending"},
+        "tragic ending": {"sad", "sad ending", "tragic", "tragic ending"},
+    }
+
+    for term in avoided:
+        if term in ending_aliases:
+            if ending in ending_aliases[term]:
+                return False
+
+        if term and term in movie_text:
+            return False
+
+    return True
 
 
 # --------------------------------------------------
@@ -507,12 +611,7 @@ def matches_avoid_preferences(movie, avoid_preferences):
 # --------------------------------------------------
 
 def apply_movie_filters(movies, parsed_query=None):
-    """
-    Apply user preferences to retrieved movies.
-
-    Logs exactly which filter rejects each movie.
-    Existing filtering rules are preserved.
-    """
+    """Apply all explicit user preferences to retrieved movies."""
 
     if not movies:
         return []
@@ -522,139 +621,143 @@ def apply_movie_filters(movies, parsed_query=None):
 
     language = get_preference(parsed_query, "language")
     genres = get_preference(parsed_query, "genres")
+
     release_year = get_preference(parsed_query, "release_year")
-    min_year = get_preference(parsed_query, "min_year")
-    max_year = get_preference(parsed_query, "max_year")
+
+    min_year = get_first_preference(
+        parsed_query, ("min_year", "year_from")
+    )
+    max_year = get_first_preference(
+        parsed_query, ("max_year", "year_to")
+    )
+
     max_runtime = get_preference(parsed_query, "max_runtime")
     min_runtime = get_preference(parsed_query, "min_runtime")
+
     min_rating = get_preference(parsed_query, "min_rating")
     max_rating = get_preference(parsed_query, "max_rating")
+
     content_rating = get_preference(parsed_query, "content_rating")
     themes = get_preference(parsed_query, "themes")
     keywords = get_preference(parsed_query, "keywords")
+
     streaming_providers = get_preference(
         parsed_query, "streaming_providers"
     )
-    is_happy_ending = get_preference(
-        parsed_query, "is_happy_ending"
+
+    is_happy_ending = get_first_preference(
+        parsed_query, ("is_happy_ending", "happy_ending")
     )
+
     ending_preference = get_preference(
         parsed_query, "ending_preference"
     )
 
-    experiences = get_preference(
-        parsed_query, "desired_experiences"
+    experiences = get_first_preference(
+        parsed_query,
+        ("desired_experiences", "desired_experience"),
     )
-
-    if not experiences:
-        experiences = get_preference(
-            parsed_query, "desired_experience"
-        )
 
     desired_emotions = get_preference(
         parsed_query, "desired_emotions"
     )
+
     avoid = get_preference(parsed_query, "avoid")
 
     logger.info("Active movie filters: %s", get_filter_summary(parsed_query))
 
-    rejection_counts = {
-        "language": 0,
-        "genres": 0,
-        "release_year": 0,
-        "runtime": 0,
-        "rating": 0,
-        "content_rating": 0,
-        "themes": 0,
-        "keywords": 0,
-        "streaming_providers": 0,
-        "happy_ending_boolean": 0,
-        "ending_preference": 0,
-        "emotional_experience": 0,
-        "desired_emotions": 0,
-        "avoid": 0,
-    }
-
+    rejection_counts = {}
     filtered_movies = []
 
+    checks = [
+        ("language", lambda movie: matches_language(movie, language)),
+        ("genres", lambda movie: matches_genres(movie, genres)),
+        (
+            "release_year",
+            lambda movie: matches_release_year(
+                movie, release_year, min_year, max_year
+            ),
+        ),
+        (
+            "runtime",
+            lambda movie: matches_runtime(
+                movie, max_runtime, min_runtime
+            ),
+        ),
+        (
+            "rating",
+            lambda movie: matches_rating(
+                movie, min_rating, max_rating
+            ),
+        ),
+        (
+            "content_rating",
+            lambda movie: matches_content_rating(
+                movie, content_rating
+            ),
+        ),
+        (
+            "themes",
+            lambda movie: matches_text_field(
+                movie, "themes", themes
+            ),
+        ),
+        (
+            "keywords",
+            lambda movie: matches_text_field(
+                movie, "keywords", keywords
+            ),
+        ),
+        (
+            "streaming_providers",
+            lambda movie: matches_text_field(
+                movie, "streaming_providers", streaming_providers
+            ),
+        ),
+        (
+            "happy_ending",
+            lambda movie: matches_boolean_preference(
+                movie, "is_happy_ending", is_happy_ending
+            ),
+        ),
+        (
+            "ending_preference",
+            lambda movie: matches_ending(
+                movie, ending_preference
+            ),
+        ),
+        (
+            "experience_compatibility",
+            lambda movie: matches_experience_compatibility(
+                movie, experiences
+            ),
+        ),
+        (
+            "emotional_experience",
+            lambda movie: matches_emotional_experiences(
+                movie, experiences
+            ),
+        ),
+        (
+            "desired_emotions",
+            lambda movie: matches_desired_emotions(
+                movie, desired_emotions
+            ),
+        ),
+        (
+            "avoid",
+            lambda movie: matches_avoid_preferences(movie, avoid),
+        ),
+    ]
+
     for movie in movies:
-
-        checks = [
-            ("language", lambda: matches_language(movie, language)),
-            ("genres", lambda: matches_genres(movie, genres)),
-            (
-                "release_year",
-                lambda: matches_release_year(
-                    movie, release_year, min_year, max_year
-                ),
-            ),
-            (
-                "runtime",
-                lambda: matches_runtime(
-                    movie, max_runtime, min_runtime
-                ),
-            ),
-            (
-                "rating",
-                lambda: matches_rating(
-                    movie, min_rating, max_rating
-                ),
-            ),
-            (
-                "content_rating",
-                lambda: matches_content_rating(
-                    movie, content_rating
-                ),
-            ),
-            (
-                "themes",
-                lambda: matches_text_field(movie, "themes", themes),
-            ),
-            (
-                "keywords",
-                lambda: matches_text_field(
-                    movie, "keywords", keywords
-                ),
-            ),
-            (
-                "streaming_providers",
-                lambda: matches_text_field(
-                    movie, "streaming_providers", streaming_providers
-                ),
-            ),
-            (
-                "happy_ending_boolean",
-                lambda: matches_boolean_preference(
-                    movie, "is_happy_ending", is_happy_ending
-                ),
-            ),
-            (
-                "ending_preference",
-                lambda: matches_ending(movie, ending_preference),
-            ),
-            (
-                "emotional_experience",
-                lambda: matches_emotional_experience(
-                    movie, experiences
-                ),
-            ),
-            (
-                "desired_emotions",
-                lambda: matches_desired_emotions(
-                    movie, desired_emotions
-                ),
-            ),
-            (
-                "avoid",
-                lambda: matches_avoid_preferences(movie, avoid),
-            ),
-        ]
-
         rejected = False
 
         for filter_name, filter_check in checks:
-            if not filter_check():
-                rejection_counts[filter_name] += 1
+            if not filter_check(movie):
+                rejection_counts[filter_name] = (
+                    rejection_counts.get(filter_name, 0) + 1
+                )
                 rejected = True
                 break
 
@@ -689,6 +792,8 @@ def get_filter_summary(parsed_query):
         "language",
         "genres",
         "release_year",
+        "year_from",
+        "year_to",
         "min_year",
         "max_year",
         "max_runtime",
@@ -700,10 +805,11 @@ def get_filter_summary(parsed_query):
         "keywords",
         "streaming_providers",
         "is_happy_ending",
+        "happy_ending",
         "ending_preference",
         "desired_experiences",
-        "desired_emotions",
         "desired_experience",
+        "desired_emotions",
         "avoid",
     ]
 

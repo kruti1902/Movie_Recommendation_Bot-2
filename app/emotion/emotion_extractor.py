@@ -30,6 +30,7 @@ def get_default_extraction() -> Dict[str, Any]:
     return {
         "intent": "general_conversation",
         "current_emotion": None,
+        "current_emotions": [],
         "desired_emotions": [],
         "desired_experiences": [],
         "target_emotion": None,
@@ -50,181 +51,456 @@ def get_default_extraction() -> Dict[str, Any]:
 
 
 # ============================================================
-# 2. GEMINI EXTRACTION PROMPT
+# 2. GENERAL NORMALIZATION HELPERS
+# ============================================================
+
+def normalize_string(value: Any) -> Optional[str]:
+    """Normalize a string value without accepting other data types."""
+
+    if not isinstance(value, str):
+        return None
+
+    value = " ".join(value.strip().split())
+
+    return value or None
+
+
+def normalize_key(value: str) -> str:
+    """Normalize a preference key for comparison."""
+
+    return re.sub(
+        r"\s+",
+        "_",
+        value.strip().lower().replace("-", " "),
+    )
+
+
+def clean_string_list(value: Any) -> List[str]:
+    """Convert a value into a clean, unique list of strings."""
+
+    if isinstance(value, str):
+        value = [value]
+
+    if not isinstance(value, list):
+        return []
+
+    cleaned = []
+
+    for item in value:
+        if not isinstance(item, str):
+            continue
+
+        item = " ".join(item.strip().split())
+
+        if item and item.lower() not in {
+            existing.lower() for existing in cleaned
+        }:
+            cleaned.append(item)
+
+    return cleaned
+
+
+def parse_boolean(value: Any) -> Optional[bool]:
+    """Safely parse Boolean values from Python and Gemini."""
+
+    if isinstance(value, bool):
+        return value
+
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+
+        if normalized in {"true", "yes", "1"}:
+            return True
+
+        if normalized in {"false", "no", "0"}:
+            return False
+
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+
+    return None
+
+
+# ============================================================
+# 3. GEMINI EXTRACTION PROMPT
 # ============================================================
 
 def build_extraction_prompt(
     user_message: str,
     conversation_context: Optional[Dict[str, Any]] = None,
 ) -> str:
-    """Build a comprehensive movie and emotion extraction prompt."""
+    """Build a comprehensive hybrid movie and emotion extraction prompt."""
 
     taxonomy = get_taxonomy_summary()
     context = conversation_context or {}
 
     prompt = f"""
-You are the intelligence engine of FeelFlix,
+You are the AI understanding engine of FeelFlix,
 a conversational and emotion-aware movie recommendation system.
 
-Understand natural-language movie requests, including
-complex preferences, indirect expressions and follow-ups.
+Your task is to understand the user's actual meaning
+and extract structured information from natural language.
 
-Extract what the user actually means.
-Never invent preferences or movie facts.
+Do not recommend movies.
+Do not invent movie facts.
+Do not invent user preferences.
 
-IMPORTANT EMOTION DISTINCTIONS:
+LANGUAGE AND QUERY QUALITY:
+- Understand correct and imperfect English, spelling mistakes, short fragments,
+  conversational follow-ups, Hindi, and Hinglish written in Latin script.
+- Never reject a request just because its grammar is incomplete.
+- Preserve explicit movie titles, years, languages, genres, and exclusions.
+- Understand phrases such as "2015 ki Hindi movie", "kuch funny suggest karo",
+  "mood fresh karne wali movie", and "mujhe romantic movie chahiye".
+- Do not translate, alter, or guess a movie title.
 
-- current_emotion: What the user currently feels.
-- desired_emotions: What the user wants to feel from a movie.
-- desired_experiences: The emotional experience wanted from a movie.
-- target_emotion: The main emotional destination.
-- emotion_direction: How the desired experience relates
-  to the user's current emotion.
+MOVIE TITLE VS MOOD:
+- A standalone word such as "Happy" may be a movie title or a mood request.
+  Do not silently assume either meaning; ask one short clarification question.
+- "Happy movie" or "movies that make me happy" means a mood recommendation.
+- "Tell me about Happy" means a movie-details request.
+- Use movie_title_query only when the user clearly refers to a title.
+
+============================================================
+A. CURRENT EMOTION VS DESIRED MOVIE EXPERIENCE
+============================================================
+
+These concepts MUST remain separate.
+
+current_emotion:
+The emotion the user currently feels.
+
+current_emotions:
+All supported emotions the user explicitly describes
+as their current emotional state.
+
+desired_emotions:
+The emotions the user wants to experience through a movie.
+
+desired_experiences:
+The type of emotional movie experience the user wants.
+
+target_emotion:
+The main desired emotional destination.
+
+emotion_direction:
+The relationship between current emotion and desired experience.
 
 Examples:
 
-"I am sad but want something cheerful."
-current_emotion = sadness
-desired_emotions = [happiness]
-desired_experiences = [feel_good]
-emotion_direction = CHANGE
+User: "I am sad and anxious, but want something cheerful."
 
-"I want a movie that makes me cry."
-desired_emotions = [sadness]
-desired_experiences = [tearjerker]
-emotion_direction = EXPLORE
+current_emotion: sadness
+current_emotions: ["sadness", "anxiety"]
+desired_emotions: ["happiness"]
+desired_experiences: ["feel_good"]
+emotion_direction: "CHANGE"
 
-"I am sad and want to cry more."
-current_emotion = sadness
-desired_emotions = [sadness]
-desired_experiences = [tearjerker]
-emotion_direction = INTENSIFY
+User: "I want a movie that makes me cry."
 
-"I want a cute love story."
-genres = [Romance]
-desired_emotions = [love]
-desired_experiences = [cute_romance]
+current_emotions: []
+desired_emotions: ["sadness"]
+desired_experiences: ["tearjerker"]
+emotion_direction: "EXPLORE"
 
-"I need a movie that motivates me."
-Extract supported motivational, inspiring or empowering
-experience values from the taxonomy.
+User: "I am sad and want to cry more."
 
-"I want an intense thriller."
-genres = [Thriller]
-Extract suspenseful or emotionally intense experiences
-when supported by the taxonomy.
-intensity = 4
+current_emotions: ["sadness"]
+desired_emotions: ["sadness"]
+desired_experiences: ["tearjerker"]
+emotion_direction: "INTENSIFY"
 
-"I want something that keeps me guessing."
-Extract mysterious or suspenseful experiences when supported.
+User: "I am happy and want something funny."
 
-NEGATIVE PREFERENCES:
+current_emotions: ["happiness"]
+desired_emotions: ["happiness"]
+desired_experiences: ["playful"]
+emotion_direction: "MAINTAIN"
+
+User: "I am anxious. Help me forget everything."
+
+current_emotions: ["anxiety"]
+desired_experiences: ["escapist"]
+emotion_direction: "ESCAPE"
+
+Do not assume that the user currently feels an emotion
+just because they request a movie about that emotion.
+
+============================================================
+B. EMOTIONAL EXPERIENCE UNDERSTANDING
+============================================================
+
+Understand natural-language descriptions and map them
+to supported taxonomy experiences.
+
+Examples:
+
+"Something that lifts my spirits"
+-> feel_good
+
+"A movie that makes me cry"
+-> tearjerker
+
+"A cute love story"
+-> cute_romance
+
+"Something warm and comforting"
+-> comforting
+
+"I need something peaceful"
+-> relaxing
+
+"A movie about moving forward"
+-> healing
+
+"Something that keeps me guessing"
+-> mysterious or suspenseful
+
+"Something that blows my mind"
+-> mind_bending
+
+"Something that motivates me"
+-> motivational or inspirational
+
+Use only supported taxonomy values.
+
+Do not invent new experience names.
+
+============================================================
+C. GENRE UNDERSTANDING
+============================================================
+
+Extract requested genres separately from rejected genres.
+
+Examples:
+
+"I want a romantic comedy."
+genres: ["Romance", "Comedy"]
+
+"I want a thriller without horror."
+genres: ["Thriller"]
+avoid: ["horror"]
+
+"I don't want comedy."
+genres must not contain Comedy
+avoid: ["comedy"]
+
+"I want romance but no love triangles."
+genres: ["Romance"]
+avoid: ["love triangles"]
+
+Never add a rejected genre to the requested genres.
+
+Explicit genre requests such as
+"I want a psychological thriller"
+should be classified as genre_based_recommendation.
+
+============================================================
+D. NATURAL-LANGUAGE PREFERENCES
+============================================================
+
+Extract story preferences such as:
+
+- light-hearted
+- realistic
+- emotionally deep
+- slow-paced
+- fast-paced
+- simple storyline
+- complex storyline
+- character-driven
+- strong chemistry
+- underrated
+- inspirational
+- wholesome
+- family-oriented
+- coming-of-age
+
+Preserve the actual meaning of the user's request.
+
+Do not assume that a user wants a preference
+that they have not mentioned.
+
+============================================================
+E. NEGATIVE PREFERENCES
+============================================================
+
+Recognize expressions such as:
 
 "I don't want horror."
-avoid = [horror]
-genres must NOT include Horror.
+"Without violence."
+"Avoid tragic stories."
+"No complicated relationships."
+"Not interested in love triangles."
+"Please avoid depressing movies."
 
-"I want a movie without violence or horror."
-avoid = [violence, horror]
-genres must NOT include Horror.
+Put rejected preferences into the avoid list.
 
-"I don't want a sad ending."
-Extract the appropriate supported ending or avoidance preference.
+Do not add rejected preferences to genres,
+desired emotions or desired experiences.
 
-GENERAL MOVIE INTENTS:
+============================================================
+F. ENDING PREFERENCES
+============================================================
 
-Recognize:
-- Movie recommendations.
-- Genre-based searches.
-- Specific movie titles.
-- Movie information and explanations.
-- Similar movies.
-- Movie comparisons.
-- Story, plot and theme preferences.
-- Actors, directors and cast questions.
-- Underrated and popular movies.
-- Language and country preferences.
-- Release year and decade.
-- Runtime and rating.
-- Ending preferences.
-- Streaming preferences.
-- Multiple combined conditions.
+Supported ending values:
 
-Do not classify every request as emotion-based.
-
-NATURAL LANGUAGE:
-
-Understand synonyms, paraphrases, informal expressions,
-misspellings and indirect requests.
+happy
+sad
+bittersweet
+open
+hopeful
+tragic
+any
 
 Examples:
-"Something gripping" = suspenseful.
-"Keep me on my toes" = suspense.
-"Something that blows my mind" = mind-bending.
-"Lift my spirits" = uplifting or feel-good.
-"I need a good laugh" = comedy or feel-good.
-"Something that touches my heart" = heartwarming.
-"Something fast-paced" = fast pacing.
-"Something underrated" = underrated discovery.
 
-INTENSITY:
+"I want a happy ending."
+ending_preference: happy
 
-1 = Very light or mild.
-2 = Low intensity.
-3 = Moderate or balanced.
-4 = High intensity.
-5 = Extremely intense.
+"I don't want a sad ending."
+ending_preference: any
+avoid: ["sad_ending"]
 
-Return null if intensity is not specified or reasonably implied.
+"I want a heartbreaking story with a hopeful ending."
+ending_preference: hopeful
 
-FILTERS:
+"I want a bittersweet ending."
+ending_preference: bittersweet
 
-Extract all explicitly mentioned:
-- Genres.
-- Language.
-- Release year.
-- Runtime or duration.
-- Rating.
-- Ending preference.
-- Story preferences.
-- Experiences to avoid.
-- Movie title.
-- Other relevant preferences.
+A rejected ending must never become
+the requested ending preference.
 
-The release_year field represents a single year.
-Do not invent a year from a range.
+============================================================
+G. MOVIE INTENTS
+============================================================
 
-CONVERSATION CONTEXT:
+Recognize the supported intent categories:
 
-Use previous context to understand follow-up messages.
-Retain previous preferences unless the user changes them.
+- movie_search
+- emotion_based_recommendation
+- mood_transformation
+- story_based_recommendation
+- genre_based_recommendation
+- mixed_emotion_recommendation
+- movie_details
+- movie_comparison
+- general_conversation
 
-SUPPORTED TAXONOMY:
+Examples:
+
+"Tell me about Inception."
+-> movie_details
+
+"Compare Inception and Interstellar."
+-> movie_comparison
+
+"Find movies similar to Inception."
+-> movie_search
+
+"Recommend a movie based on my mood."
+-> emotion_based_recommendation
+
+"I feel sad but want something cheerful."
+-> mood_transformation
+
+"Suggest romantic comedies."
+-> genre_based_recommendation
+
+Do not classify every movie request as emotion-based.
+
+============================================================
+H. EXPLICIT CONSTRAINTS
+============================================================
+
+Extract the following fields only when they are explicitly
+mentioned or clearly implied:
+
+- genres
+- language
+- release_year (only one individual year)
+- duration_preference
+- ending_preference
+- story_preferences
+- avoid
+- movie_title_query
+
+Do not invent numeric constraints.
+
+The separate Python query parser handles structured
+numeric constraints such as rating, runtime limits and
+release-year ranges.
+
+============================================================
+I. INTENSITY
+============================================================
+
+1 = Very light
+2 = Light
+3 = Moderate
+4 = Strong
+5 = Very strong
+
+Return null when intensity is not specified
+or reasonably implied.
+
+============================================================
+J. CONVERSATION CONTEXT
+============================================================
+
+Use previous conversation context only to interpret
+follow-up messages.
+
+Retain previous preferences when the user clearly
+continues the same recommendation request.
+
+If the user explicitly changes a preference,
+use the new preference.
+
+Do not carry unrelated preferences into a new request.
+
+============================================================
+SUPPORTED TAXONOMY
+============================================================
+
 {json.dumps(taxonomy, indent=2)}
 
 SUPPORTED EXPERIENCES:
+
 {json.dumps(list(EMOTIONAL_EXPERIENCES.keys()), indent=2)}
 
 SUPPORTED DIRECTIONS:
+
 {json.dumps(list(EMOTION_DIRECTIONS.keys()), indent=2)}
 
 SUPPORTED ENDINGS:
+
 {json.dumps(list(ENDING_PREFERENCES.keys()), indent=2)}
 
 SUPPORTED INTENTS:
+
 {json.dumps(USER_INTENTS, indent=2)}
 
 PREVIOUS CONVERSATION CONTEXT:
+
 {json.dumps(context, indent=2, default=str)}
 
-USER MESSAGE:
+============================================================
+USER MESSAGE
+============================================================
+
 {user_message}
 
-RETURN JSON ONLY:
+============================================================
+RETURN JSON ONLY
+============================================================
+
+Return exactly this structure:
 
 {{
-    "intent": "emotion_based_recommendation",
+    "intent": "general_conversation",
     "current_emotion": null,
+    "current_emotions": [],
     "desired_emotions": [],
     "desired_experiences": [],
     "target_emotion": null,
@@ -243,29 +519,32 @@ RETURN JSON ONLY:
     "clarification_question": null
 }}
 
-FINAL RULES:
-1. Extract all applicable preferences.
+FINAL REQUIREMENTS:
+
+1. Return valid JSON only.
 2. Keep current and desired emotions separate.
-3. Never invent movie facts or metadata.
-4. Use only supported taxonomy values for emotions and experiences.
-5. Do not treat rejected genres as requested genres.
-6. Preserve movie titles when identified.
+3. Use only supported emotions and experiences.
+4. Never add rejected genres to requested genres.
+5. Never invent preferences.
+6. Do not invent movie metadata.
 7. Use null for unknown single values.
 8. Use empty lists for unknown list values.
-9. Return valid JSON only.
+9. Preserve identified movie titles.
+10. Use a supported intent.
+11. Do not include Markdown or explanations outside JSON.
 """
 
     return prompt
 
 
 # ============================================================
-# 3. EXTRACT JSON FROM GEMINI RESPONSE
+# 4. EXTRACT JSON FROM GEMINI RESPONSE
 # ============================================================
 
 def parse_gemini_json(response: str) -> Dict[str, Any]:
     """Convert Gemini text into a Python dictionary."""
 
-    if not response:
+    if not isinstance(response, str) or not response.strip():
         raise ValueError("Gemini returned an empty response.")
 
     cleaned_response = response.strip()
@@ -287,44 +566,39 @@ def parse_gemini_json(response: str) -> Dict[str, Any]:
         result = json.loads(cleaned_response)
 
     except json.JSONDecodeError:
-        match = re.search(
-            r"\{.*\}",
-            cleaned_response,
-            flags=re.DOTALL,
-        )
+        decoder = json.JSONDecoder()
+        result = None
 
-        if not match:
+        for index, character in enumerate(cleaned_response):
+
+            if character != "{":
+                continue
+
+            try:
+                result, _ = decoder.raw_decode(
+                    cleaned_response[index:]
+                )
+                break
+
+            except json.JSONDecodeError:
+                continue
+
+        if result is None:
             raise ValueError(
                 "Could not find valid JSON in Gemini response."
             )
 
-        result = json.loads(match.group())
-
     if not isinstance(result, dict):
-        raise ValueError("Gemini response must be a JSON object.")
+        raise ValueError(
+            "Gemini response must be a JSON object."
+        )
 
     return result
 
 
 # ============================================================
-# 4. VALIDATION HELPERS
+# 5. VALIDATION HELPERS
 # ============================================================
-
-def clean_string_list(value: Any) -> List[str]:
-    """Convert a value into a clean list of strings."""
-
-    if isinstance(value, str):
-        value = [value]
-
-    if not isinstance(value, list):
-        return []
-
-    return [
-        item.strip()
-        for item in value
-        if isinstance(item, str) and item.strip()
-    ]
-
 
 def validate_emotions(value: Any) -> List[str]:
     """Keep only supported primary emotions."""
@@ -366,7 +640,7 @@ def _add_supported_experience(
     result: Dict[str, Any],
     *candidates: str,
 ) -> None:
-    """Add the first supported experience from candidate aliases."""
+    """Add supported emotional experiences without duplicates."""
 
     for candidate in candidates:
         normalized = normalize_experience(candidate)
@@ -376,7 +650,6 @@ def _add_supported_experience(
             and normalized not in result["desired_experiences"]
         ):
             result["desired_experiences"].append(normalized)
-            return
 
 
 def _add_supported_emotion(
@@ -394,40 +667,146 @@ def _add_supported_emotion(
         result["desired_emotions"].append(normalized)
 
 
+def _normalize_genre(value: str) -> str:
+    """Normalize common genre aliases."""
+
+    genre_aliases = {
+        "romantic": "Romance",
+        "romantic movie": "Romance",
+        "romantic movies": "Romance",
+        "rom-com": "Romance",
+        "romcom": "Romance",
+        "sci-fi": "Science Fiction",
+        "scifi": "Science Fiction",
+        "science-fiction": "Science Fiction",
+        "animated": "Animation",
+        "musical": "Music",
+    }
+
+    normalized = " ".join(value.strip().lower().split())
+
+    if normalized in genre_aliases:
+        return genre_aliases[normalized]
+
+    return normalized.title()
+
+
+def _validate_genres(value: Any) -> List[str]:
+    """Normalize and deduplicate genre values."""
+
+    genres = clean_string_list(value)
+    normalized_genres = []
+
+    for genre in genres:
+        normalized = _normalize_genre(genre)
+
+        if normalized not in normalized_genres:
+            normalized_genres.append(normalized)
+
+    return normalized_genres
+
+
+def _validate_direction(value: Any) -> Optional[str]:
+    """Validate emotional direction."""
+
+    if not isinstance(value, str):
+        return None
+
+    direction = value.strip().upper()
+
+    if direction in EMOTION_DIRECTIONS:
+        return direction
+
+    return None
+
+
+def _validate_ending(value: Any) -> str:
+    """Validate ending preference."""
+
+    if not isinstance(value, str):
+        return "any"
+
+    ending = value.strip().lower()
+
+    ending_aliases = {
+        "happy ending": "happy",
+        "good": "happy",
+        "sad ending": "sad",
+        "tragic ending": "tragic",
+        "bittersweet ending": "bittersweet",
+        "open ending": "open",
+        "hopeful ending": "hopeful",
+        "no preference": "any",
+    }
+
+    ending = ending_aliases.get(ending, ending)
+
+    if ending in ENDING_PREFERENCES:
+        return ending
+
+    return "any"
+
+
+# ============================================================
+# 6. NEGATION DETECTION
+# ============================================================
+
 def _is_negated_preference(
     message: str,
     preference_pattern: str,
 ) -> bool:
     """
-    Detect whether a preference is explicitly rejected.
-
-    Handles expressions such as:
-    - no horror
-    - without horror
-    - avoid horror
-    - no violence or horror
-    - I don't want horror
+    Detect explicit rejection of a preference.
     """
 
-    negative_pattern = (
-        r"\b(?:no|not|without|avoid|exclude|"
-        r"don't want|do not want|not interested in)\b"
-        r"[^.!?]{0,45}\b(?:"
+    direct_not_pattern = (
+        r"\bnot\s+(?:" + preference_pattern + r")\b"
+    )
+    if re.search(direct_not_pattern, message, re.IGNORECASE):
+        return True
+
+    pattern = (
+        r"\b(?:no|without|avoid|exclude|"
+        r"don't want|do not want|"
+        r"not interested in|not looking for|"
+        r"stay away from)\b"
+        r"[^.!?;]{0,70}?\b(?:"
         + preference_pattern
         + r")\b"
     )
 
-    return bool(re.search(negative_pattern, message))
+    return bool(
+        re.search(pattern, message, re.IGNORECASE)
+    )
+
+
+def _is_positive_preference(
+    message: str,
+    preference_pattern: str,
+) -> bool:
+    """Check whether a preference is requested positively."""
+
+    return bool(
+        re.search(
+            r"\b(?:want|like|love|prefer|looking for|"
+            r"recommend|suggest|show me|need)\b"
+            r"[^.!?;]{0,70}?\b(?:"
+            + preference_pattern
+            + r")\b",
+            message,
+            re.IGNORECASE,
+        )
+    )
 
 
 # ============================================================
-# 5. NORMALIZE AND VALIDATE EXTRACTION RESULT
+# 7. NORMALIZE AND VALIDATE EXTRACTION RESULT
 # ============================================================
 
 def validate_extraction(
     extracted_data: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Validate extraction and return a consistent structure."""
+    """Validate Gemini or local extraction output."""
 
     result = get_default_extraction()
 
@@ -436,34 +815,46 @@ def validate_extraction(
 
     result.update(extracted_data)
 
-    # Intent
-    if result.get("intent") not in USER_INTENTS:
+    # INTENT
+    intent = result.get("intent")
+
+    if intent not in USER_INTENTS:
         result["intent"] = "general_conversation"
 
-    # Current emotion
+    # CURRENT EMOTIONS
+    current_emotions = validate_emotions(
+        result.get("current_emotions")
+    )
+
     current_emotion = result.get("current_emotion")
 
     if current_emotion:
-        current_emotion = normalize_emotion(current_emotion)
+        normalized = normalize_emotion(current_emotion)
 
-        if current_emotion in PRIMARY_EMOTIONS:
-            result["current_emotion"] = current_emotion
-        else:
-            result["current_emotion"] = None
+        if normalized in PRIMARY_EMOTIONS:
+            if normalized not in current_emotions:
+                current_emotions.insert(0, normalized)
 
-    # Desired emotions and experiences
+    result["current_emotions"] = current_emotions
+
+    result["current_emotion"] = (
+        current_emotions[0] if current_emotions else None
+    )
+
+    # DESIRED EMOTIONS
     result["desired_emotions"] = validate_emotions(
         result.get("desired_emotions")
     )
 
+    # DESIRED EXPERIENCES
     result["desired_experiences"] = validate_experiences(
         result.get("desired_experiences")
     )
 
-    # Target emotion
+    # TARGET EMOTION
     target_emotion = result.get("target_emotion")
 
-    if target_emotion:
+    if isinstance(target_emotion, str):
         target_emotion = normalize_emotion(target_emotion)
 
         if target_emotion in PRIMARY_EMOTIONS:
@@ -471,19 +862,25 @@ def validate_extraction(
         else:
             result["target_emotion"] = None
 
-    # Direction
-    direction = result.get("emotion_direction")
-
-    if isinstance(direction, str):
-        direction = direction.strip().upper()
-
-    if direction not in EMOTION_DIRECTIONS:
-        result["emotion_direction"] = None
     else:
-        result["emotion_direction"] = direction
+        result["target_emotion"] = None
 
-    # Intensity
+    if (
+        result["target_emotion"] is None
+        and result["desired_emotions"]
+    ):
+        result["target_emotion"] = result["desired_emotions"][0]
+
+    # EMOTION DIRECTION
+    result["emotion_direction"] = _validate_direction(
+        result.get("emotion_direction")
+    )
+
+    # INTENSITY
     intensity = result.get("intensity")
+
+    if isinstance(intensity, bool):
+        intensity = None
 
     try:
         intensity = int(intensity)
@@ -496,61 +893,57 @@ def validate_extraction(
     except (TypeError, ValueError):
         result["intensity"] = None
 
-    # Ending
-    ending = result.get("ending_preference")
-
-    if ending not in ENDING_PREFERENCES:
-        result["ending_preference"] = "any"
-
-    # Lists
-    result["genres"] = clean_string_list(
+    # GENRES
+    result["genres"] = _validate_genres(
         result.get("genres")
     )
 
+    # STORY PREFERENCES
     result["story_preferences"] = clean_string_list(
         result.get("story_preferences")
     )
 
+    # ENDING
+    result["ending_preference"] = _validate_ending(
+        result.get("ending_preference")
+    )
+
+    # AVOID
+         
     result["avoid"] = clean_string_list(
         result.get("avoid")
     )
 
-    # Confidence
-    try:
-        confidence = float(result.get("confidence", 0))
+    # NORMALIZE ENDING EXCLUSIONS
+    normalized_avoid = []
 
-        result["confidence"] = max(
-            0.0,
-            min(1.0, confidence),
-        )
+    for item in result["avoid"]:
+        ending = item.lower().strip()
 
-    except (TypeError, ValueError):
-        result["confidence"] = 0.0
+        if ending in ("sad_ending", "sad-ending"):
+            exclusion = "sad ending"
+        else:
+            exclusion = ending
 
-    # Clarification
-    result["clarification_needed"] = bool(
-        result.get("clarification_needed", False)
+        normalized_avoid.append(exclusion)
+
+    result["avoid"] = normalized_avoid
+    
+    
+    
+
+    # LANGUAGE
+    language = normalize_string(
+        result.get("language")
     )
 
-    question = result.get("clarification_question")
+    result["language"] = language.title() if language else None
 
-    if not isinstance(question, str) or not question.strip():
-        result["clarification_question"] = None
-
-    # Movie title
-    movie_title = result.get("movie_title_query")
-
-    if not isinstance(movie_title, str) or not movie_title.strip():
-        result["movie_title_query"] = None
-
-    # Language
-    language = result.get("language")
-
-    if not isinstance(language, str) or not language.strip():
-        result["language"] = None
-
-    # Release year
+    # RELEASE YEAR
     release_year = result.get("release_year")
+
+    if isinstance(release_year, bool):
+        release_year = None
 
     try:
         year = int(release_year)
@@ -563,17 +956,51 @@ def validate_extraction(
     except (TypeError, ValueError):
         result["release_year"] = None
 
-    # Duration preference
-    duration = result.get("duration_preference")
+    # DURATION
+    duration = normalize_string(
+        result.get("duration_preference")
+    )
 
-    if duration is not None and not isinstance(duration, str):
-        result["duration_preference"] = None
+    result["duration_preference"] = (
+        duration.lower() if duration else None
+    )
+
+    # MOVIE TITLE
+    result["movie_title_query"] = normalize_string(
+        result.get("movie_title_query")
+    )
+
+    # CONFIDENCE
+    confidence = result.get("confidence", 0.0)
+
+    try:
+        confidence = float(confidence)
+
+        if not 0.0 <= confidence <= 1.0:
+            confidence = 0.0
+
+        result["confidence"] = confidence
+
+    except (TypeError, ValueError):
+        result["confidence"] = 0.0
+
+    # CLARIFICATION
+    result["clarification_needed"] = (
+        parse_boolean(result.get("clarification_needed"))
+        or False
+    )
+
+    question = normalize_string(
+        result.get("clarification_question")
+    )
+
+    result["clarification_question"] = question
 
     return result
 
 
 # ============================================================
-# 6. LOCAL RULE-BASED FALLBACK
+# 8. LOCAL RULE-BASED FALLBACK
 # ============================================================
 
 def extract_emotion_locally(
@@ -581,122 +1008,170 @@ def extract_emotion_locally(
     conversation_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Local fallback for movie preferences.
+    Rule-based fallback for emotion and preference extraction.
 
-    Gemini remains the primary extraction engine.
+    Gemini remains the primary understanding engine.
+    Python provides deterministic fallback extraction.
     """
 
-    message = user_message.lower().strip()
+    if not isinstance(user_message, str):
+        raise ValueError("User message must be a string.")
+
+    original_message = user_message.strip()
+    message = original_message.lower()
+
     result = get_default_extraction()
 
-    # --------------------------------------------------------
+    if not message:
+        return result
+
     # CURRENT EMOTION
-    # --------------------------------------------------------
 
     current_patterns = {
         "sadness": (
             r"\b(sad|unhappy|down|upset|depressed|low|"
-            r"bad day|rough day|feeling blue)\b"
+            r"feeling blue|miserable|tearful)\b"
         ),
-        "happiness": r"\b(happy|happier|joyful|cheerful|excited)\b",
-        "anger": r"\b(angry|furious|mad|irritated)\b",
+        "happiness": (
+            r"\b(happy|joyful|cheerful|excited|glad)\b"
+        ),
+        "anger": r"\b(angry|furious|mad|rage)\b",
         "loneliness": r"\b(lonely|alone|isolated)\b",
         "heartbreak": r"\b(heartbroken|heartbreak)\b",
         "fear": r"\b(scared|afraid|frightened|terrified)\b",
-        "anxiety": r"\b(anxious|nervous|worried|uneasy)\b",
-        "stress": r"\b(stressed|overwhelmed|under pressure)\b",
-        "boredom": r"\b(bored|uninterested)\b",
-        "confusion": r"\b(confused|uncertain)\b",
-        "frustration": r"\b(frustrated|annoyed)\b",
-        "curiosity": r"\b(curious|intrigued)\b",
-        "hope": r"\b(hopeful|optimistic)\b",
-        "confidence": r"\b(confident|self-assured)\b",
-        "guilt": r"\b(guilty|regretful)\b",
+        "anxiety": r"\b(anxious|nervous|worried|uneasy|panicked)\b",
+        "stress": (
+            r"\b(stressed|overwhelmed|under pressure|"
+            r"burned out|burnt out|exhausted|mentally exhausted|"
+            r"bad day|rough day|tough day)\b"
+        ),
+        "boredom": r"\b(bored|uninterested|understimulated)\b",
+        "confusion": r"\b(confused|uncertain|puzzled|overthinking)\b",
+        "frustration": r"\b(frustrated|annoyed|irritated|fed up)\b",
+        "curiosity": r"\b(curious|inquisitive|intrigued)\b",
+        "hope": r"\b(hopeful|optimistic|encouraged)\b",
+        "confidence": r"\b(confident|self assured|empowered)\b",
+        "guilt": r"\b(guilty|regretful|remorseful)\b",
         "jealousy": r"\b(jealous|envious)\b",
-        "surprise": r"\b(surprised|astonished)\b",
+        "surprise": r"\b(surprised|astonished|shocked)\b",
         "disgust": r"\b(disgusted|repulsed)\b",
     }
 
+    # Common Hindi/Hinglish emotion words written in Latin script.
+    current_patterns.update({
+        "sadness": r"\b(sad|unhappy|down|upset|depressed|low|feeling blue|miserable|tearful|dukhi|udaas|mann udaas|dil udaas)\b",
+        "happiness": r"\b(happy|joyful|cheerful|excited|glad|khush|khushi)\b",
+        "anger": r"\b(angry|furious|mad|rage|gussa|gusse mein|naraz)\b",
+        "loneliness": r"\b(lonely|alone|isolated|akela|akele|tanha)\b",
+        "heartbreak": r"\b(heartbroken|heartbreak|dil toot gaya|dil tuta|breakup hua)\b",
+        "anxiety": r"\b(anxious|nervous|worried|uneasy|panicked|tension mein|pareshan|ghabrahat)\b",
+        "stress": r"\b(stressed|overwhelmed|under pressure|burned out|burnt out|exhausted|mentally exhausted|bad day|rough day|tough day|thak gaya|thak gayi|bahut pressure)\b",
+    })
+
     current_context = re.search(
         r"\b(i feel|i am|i'm|i have been feeling|"
-        r"i've been feeling|feeling|i had|having)\b",
+        r"i've been feeling|feeling|i had|having|"
+        r"main|mein|mujhe|mera mood|meri feeling)\b",
         message,
     )
 
     if current_context:
+        current_text = message[current_context.end():]
+
+        current_text = re.split(
+            r"\b(but|however|although|yet|though|lekin|magar|par)\b|"
+            r"\b(i want|i need|recommend|suggest|show me|"
+            r"chahiye|suggest karo|recommend karo)\b",
+            current_text,
+            maxsplit=1,
+        )[0]
+
         for emotion, pattern in current_patterns.items():
 
-            if re.search(pattern, message):
+            if re.search(pattern, current_text):
                 normalized = normalize_emotion(emotion)
 
-                if normalized in PRIMARY_EMOTIONS:
-                    result["current_emotion"] = normalized
-                    break
+                if (
+                    normalized in PRIMARY_EMOTIONS
+                    and normalized not in result["current_emotions"]
+                ):
+                    result["current_emotions"].append(normalized)
 
-    # --------------------------------------------------------
+    if result["current_emotions"]:
+        result["current_emotion"] = result["current_emotions"][0]
+
     # DESIRED EXPERIENCES
-    # --------------------------------------------------------
 
     experience_rules = [
         (
-            r"\b(cry|makes me cry|tearjerker|heartbreaking|"
-            r"emotionally devastating|sad movie|something sad)\b",
+            r"\b(cry|makes me cry|tearjerker|"
+            r"emotionally devastating|something sad)\b",
             ("tearjerker",),
         ),
         (
             r"\b(cute|sweet|adorable|innocent)\b.*"
             r"\b(romance|romantic|love|relationship)\b|"
-            r"\b(cute romance|cute romantic)\b",
+            r"\b(cute romance|cute romantic|love story)\b",
             ("cute_romance",),
         ),
         (
-            r"\b(comfort|comforting|cozy|warm|safe feeling)\b",
+            r"\b(comfort|comforting|cozy|warm|"
+            r"safe feeling|feel understood)\b",
             ("comforting",),
         ),
         (
-            r"\b(healing|help me heal|recover emotionally)\b",
+            r"\b(healing|help me heal|recover emotionally|"
+            r"moving forward)\b",
             ("healing",),
         ),
         (
             r"\b(feel[- ]?good|uplifting|cheerful|"
-            r"make me laugh|good laugh|lift my spirits)\b",
+            r"lift my spirits|"
+            r"brighten my mood|cheer me up|make me happy|"
+            r"feel better|kuch achha dikhao|kuch accha dikhao|"
+            r"kuch achha|kuch accha|mood achha karo|"
+            r"mood fresh karo)\b",
             ("feel_good",),
         ),
         (
-            r"\b(relax|relaxing|calm|peaceful|unwind|soothing)\b",
+            r"\b(relax|relaxing|calm|peaceful|unwind|"
+            r"soothing|de stress|stress free)\b",
             ("relaxing",),
         ),
         (
             r"\b(escape reality|forget everything|"
-            r"distract me|take my mind off)\b",
+            r"forget a bad day|forget about my bad day|"
+            r"forget my problems|distract me|take my mind off|"
+            r"take my mind off my problems|escape from reality)\b",
             ("escapist",),
         ),
         (
             r"\b(inspir\w*|motivat\w*|encourag\w*|"
             r"life lessons|never give up|overcome challenges)\b",
-            ("inspiring", "motivational", "empowering"),
+            ("inspirational", "motivational"),
         ),
         (
             r"\b(suspense|edge of my seat|edge-of-seat|"
-            r"gripping|keep me guessing|on my toes|"
-            r"intense thriller|highly suspenseful)\b",
-            ("suspenseful", "emotionally_intense"),
+            r"gripping|keep(?:s)? me guessing|on my toes|"
+            r"highly suspenseful)\b",
+            ("suspenseful",),
         ),
         (
             r"\b(mysterious|mystery|unpredictable|"
-            r"plot twists|keeps me guessing)\b",
+            r"plot twists|hidden secrets)\b",
             ("mysterious",),
         ),
         (
-            r"\b(mind[- ]?bending|mind blowing|"
-            r"twisted storyline|complex twist)\b",
-            ("mind_bending",),
-        ),
-        (
-            r"\b(scary|terrifying|frightening|"
-            r"extremely scary|horrifying)\b",
-            ("emotionally_intense",),
-        ),
+    r"\b(mind[- ]?bending|mind[- ]?blowing|"
+    r"blows my mind|blow my mind|"
+    r"twisted storyline|complex twist)\b",
+    ("mind_bending",),
+),
+(
+    r"\b(epic|grand scale|larger than life|"
+    r"blockbuster experience|spectacular)\b",
+    ("adventure",),
+),
         (
             r"\b(wholesome|heartwarming|heart-warming)\b",
             ("wholesome",),
@@ -706,7 +1181,8 @@ def extract_emotion_locally(
             ("tragic",),
         ),
         (
-            r"\b(playful|lighthearted|light-hearted)\b",
+            r"\b(playful|lighthearted|light-hearted|"
+            r"fun and light|funny|humorous|comedy|make me laugh|good laugh)\b",
             ("playful",),
         ),
         (
@@ -733,24 +1209,61 @@ def extract_emotion_locally(
             r"\b(psychological thriller)\b",
             ("psychological_thriller",),
         ),
+        (
+            r"\b(passionate romance|intense romance|"
+            r"deep love story)\b",
+            ("intense_romance",),
+        ),
+        (
+            r"\b(heartbreaking romance|tragic romance|"
+            r"sad love story)\b",
+            ("heartbreaking_romance",),
+        ),
+        (
+            r"\b(hasne wali|hasi mazak|majedaar|mazedaar)\b",
+            ("playful",),
+        ),
+        (
+            r"\b(mood fresh|mood fresh karne|mood halka)\b",
+            ("feel_good",),
+        ),
+        (
+            r"\b(sukoon|dil ko sukoon|mann ko shanti)\b",
+            ("relaxing",),
+        ),
+        (
+            r"\b(rula de|rulaane wali|dil chhoo lene wali)\b",
+            ("tearjerker",),
+        ),
+        (
+            r"\b(pyaar bhari|pyar bhari|romantic si|love wali)\b",
+            ("cute_romance",),
+        ),
     ]
 
     for pattern, candidates in experience_rules:
+
         if re.search(pattern, message):
             _add_supported_experience(result, *candidates)
 
-    # --------------------------------------------------------
     # DESIRED EMOTIONS
-    # --------------------------------------------------------
 
     experience_emotions = {
         "tearjerker": "sadness",
         "cute_romance": "love",
+        "intense_romance": "love",
+        "heartbreaking_romance": "heartbreak",
         "feel_good": "happiness",
         "comforting": "peace",
         "healing": "peace",
         "relaxing": "peace",
         "empowering": "confidence",
+        "motivational": "motivation",
+        "inspirational": "motivation",
+        "nostalgic": "nostalgia",
+        "tragic": "sadness",
+        "playful": "happiness",
+        "wholesome": "happiness",
     }
 
     for experience in result["desired_experiences"]:
@@ -759,15 +1272,51 @@ def extract_emotion_locally(
         if emotion:
             _add_supported_emotion(result, emotion)
 
-    # --------------------------------------------------------
+    desired_patterns = {
+        "happiness": (
+            r"\b(happy movie|cheerful movie|something happy|"
+            r"something cheerful|khushi wali movie|"
+            r"khush karne wali|mood achha karna|"
+            r"happy feel karna|kuch achha dikhao|"
+            r"kuch accha dikhao|kuch achha|kuch accha)\b"
+        ),
+        "sadness": (
+            r"\b(sad movie|sad movies|something sad|"
+            r"something emotional)\b"
+        ),
+        "love": (
+            r"\b(love story|romantic movie|romantic film|"
+            r"something romantic)\b"
+        ),
+        "excitement": (
+            r"\b(exciting movie|thrilling movie|"
+            r"something exciting)\b"
+        ),
+        "nostalgia": (
+            r"\b(nostalgic movie|something nostalgic)\b"
+        ),
+        "peace": (
+            r"\b(something peaceful|something calming|"
+            r"sukoon wali movie|mann ko shanti|peace of mind)\b"
+        ),
+        "hope": (
+            r"\b(hopeful movie|feel hopeful|"
+            r"make me feel hopeful|something hopeful)\b"
+        ),
+    }
+
+    for emotion, pattern in desired_patterns.items():
+
+        if re.search(pattern, message):
+            _add_supported_emotion(result, emotion)
+
     # GENRES
-    # --------------------------------------------------------
 
     genre_patterns = {
-        "Action": r"\b(action|action-packed)\b",
+        "Action": r"\b(action|action[- ]packed)\b",
         "Adventure": r"\b(adventure|adventurous)\b",
         "Animation": r"\b(animation|animated)\b",
-        "Comedy": r"\b(comedy|funny|humorous)\b",
+        "Comedy": r"\b(comedy|comedies|funny|humorous)\b",
         "Crime": r"\b(crime|criminal)\b",
         "Documentary": r"\b(documentary|documentaries)\b",
         "Drama": r"\b(drama|dramatic)\b",
@@ -785,33 +1334,56 @@ def extract_emotion_locally(
 
     for genre, pattern in genre_patterns.items():
 
-        if re.search(pattern, message, re.IGNORECASE):
+        if not re.search(pattern, message, re.IGNORECASE):
+            continue
 
-            # Exclude a genre when the user explicitly rejects it.
-            if genre == "Horror" and _is_negated_preference(
-                message,
-                r"horror|scary movies?|frightening movies?",
-            ):
-                continue
+        if _is_negated_preference(message, pattern):
+            continue
 
-            if genre == "Romance" and _is_negated_preference(
-                message,
-                r"romance|romantic movies?",
-            ):
-                continue
+        normalized_genre = _normalize_genre(genre)
 
-            if genre == "Comedy" and _is_negated_preference(
-                message,
-                r"comedy|funny movies?",
-            ):
-                continue
+        if normalized_genre not in result["genres"]:
+            result["genres"].append(normalized_genre)
 
-            if genre not in result["genres"]:
-                result["genres"].append(genre)
+    # STORY PREFERENCES
 
-    # --------------------------------------------------------
+    story_rules = {
+        "lighthearted": (
+            r"\b(lighthearted|light-hearted|light hearted)\b"
+        ),
+        "realistic": r"\b(realistic|grounded|relatable)\b",
+        "emotionally_deep": (
+            r"\b(emotional depth|emotionally deep|deep emotions)\b"
+        ),
+        "slow_paced": r"\b(slow paced|slow-paced|unhurried)\b",
+        "fast_paced": r"\b(fast paced|fast-paced|quick paced)\b",
+        "simple_story": (
+            r"\b(simple story|simple storyline|"
+            r"not complicated|easy to follow)\b"
+        ),
+        "complex_story": (
+            r"\b(complex story|complicated storyline|"
+            r"complex narrative)\b"
+        ),
+        "character_driven": (
+            r"\b(character driven|character-driven)\b"
+        ),
+        "strong_chemistry": (
+            r"\b(strong chemistry|great chemistry|"
+            r"good on screen chemistry)\b"
+        ),
+        "underrated": r"\b(underrated|hidden gem|hidden gems)\b",
+        "wholesome": r"\b(wholesome|heartwarming)\b",
+        "coming_of_age": r"\b(coming of age)\b",
+    }
+
+    for preference, pattern in story_rules.items():
+
+        if re.search(pattern, message):
+            if preference not in result["story_preferences"]:
+                result["story_preferences"].append(preference)
+
     # INTENSITY
-    # --------------------------------------------------------
 
     intensity_patterns = [
         (
@@ -822,8 +1394,7 @@ def extract_emotion_locally(
         (
             4,
             r"\b(very intense|high intensity|really scary|"
-            r"gripping|intense thriller|highly suspenseful|"
-            r"scary horror|scary movie)\b",
+            r"gripping|intense thriller|highly suspenseful)\b",
         ),
         (
             3,
@@ -842,54 +1413,60 @@ def extract_emotion_locally(
     ]
 
     for intensity, pattern in intensity_patterns:
+
         if re.search(pattern, message):
             result["intensity"] = intensity
             break
 
-    # --------------------------------------------------------
     # ENDING PREFERENCES
-    # --------------------------------------------------------
 
-    if re.search(
-        r"\b(happy ending|good ending|positive ending)\b",
-        message,
-    ):
-        result["ending_preference"] = "happy"
+    ending_patterns = [
+        ("bittersweet", r"\b(bittersweet ending)\b"),
+        ("hopeful", r"\b(hopeful ending|ends hopefully)\b"),
+        ("happy", r"\b(happy ending|good ending|positive ending)\b"),
+        ("tragic", r"\b(tragic ending)\b"),
+        ("sad", r"\b(sad ending|heartbreaking ending)\b"),
+        ("open", r"\b(open ending|ambiguous ending)\b"),
+    ]
 
-    elif re.search(
-        r"\b(sad ending|tragic ending|heartbreaking ending)\b",
-        message,
-    ):
-        result["ending_preference"] = "sad"
+    for ending, pattern in ending_patterns:
 
-    elif re.search(r"\b(bittersweet ending)\b", message):
-        result["ending_preference"] = "bittersweet"
+        if re.search(pattern, message):
 
-    elif re.search(r"\b(open ending|ambiguous ending)\b", message):
-        result["ending_preference"] = "open"
+            if _is_negated_preference(message, pattern):
+                continue
 
-    # --------------------------------------------------------
+            result["ending_preference"] = ending
+            break
+
     # AVOID PREFERENCES
-    # --------------------------------------------------------
 
     avoid_patterns = {
-        "sadness": r"sad movies?|sadness|depressing",
+        "sadness": r"sad movies?|sadness",
+        "depressing": r"depressing|depressed movies?",
         "violence": r"violence|violent",
         "horror": r"horror|scary movies?|frightening movies?",
         "romance": r"romance|romantic movies?",
-        "tragic": r"tragedy|tragic|depressing",
+        "comedy": r"comedy|comedies|funny movies?",
+        "action": r"action movies?",
+        "tragic": r"tragedy|tragic stories?|tragic movies?",
         "heartbreaking": r"heartbreak|heartbreaking",
         "gore": r"gore|gory",
+        "love_triangles": r"love triangles?",
+        "complicated_story": (
+            r"complicated stories?|complicated relationships|"
+            r"complex storylines?"
+        ),
+        "sad_ending": r"sad endings?|heartbreaking endings?",
     }
 
     for preference, pattern in avoid_patterns.items():
+
         if _is_negated_preference(message, pattern):
             if preference not in result["avoid"]:
                 result["avoid"].append(preference)
 
-    # --------------------------------------------------------
     # LANGUAGE
-    # --------------------------------------------------------
 
     languages = {
         "English": r"\b(english|hollywood)\b",
@@ -902,50 +1479,57 @@ def extract_emotion_locally(
         "Japanese": r"\bjapanese\b",
         "French": r"\bfrench\b",
         "Spanish": r"\bspanish\b",
-        "Chinese": r"\bchinese\b",
+        "Chinese": r"\b(chinese|mandarin)\b",
+        "German": r"\bgerman\b",
+        "Italian": r"\bitalian\b",
+        "Russian": r"\brussian\b",
+        "Portuguese": r"\bportuguese\b",
+        "Bengali": r"\b(bengali|bangla)\b",
+        "Marathi": r"\bmarathi\b",
+        "Arabic": r"\barabic\b",
+        "Turkish": r"\bturkish\b",
     }
 
     for language, pattern in languages.items():
+
         if re.search(pattern, message):
             result["language"] = language
             break
 
-    # --------------------------------------------------------
     # RELEASE YEAR
-    # --------------------------------------------------------
 
-    year_match = re.search(
+    year_matches = re.findall(
         r"\b(19\d{2}|20\d{2})\b",
         message,
     )
 
-    if year_match:
-        result["release_year"] = int(year_match.group(1))
+    if len(year_matches) == 1:
+        result["release_year"] = int(year_matches[0])
 
-    # --------------------------------------------------------
-    # DURATION
-    # --------------------------------------------------------
+    # DURATION PREFERENCE
 
     if re.search(
-        r"\b(short movie|under 90 minutes|less than 90 minutes)\b",
+        r"\b(short movie|short film|quick watch)\b",
         message,
     ):
         result["duration_preference"] = "short"
 
     elif re.search(
-        r"\b(long movie|over 150 minutes|more than 150 minutes)\b",
+        r"\b(long movie|long film)\b",
         message,
     ):
         result["duration_preference"] = "long"
 
-    # --------------------------------------------------------
     # EMOTIONAL DIRECTION
-    # --------------------------------------------------------
+
+   
+    # EMOTIONAL DIRECTION
 
     current = result["current_emotion"]
     desired = result["desired_emotions"]
     experiences = result["desired_experiences"]
 
+    # Explicit requests to intensify an emotion
     if re.search(
         r"\b(cry more|feel worse|make me sadder|"
         r"intensify my feelings)\b",
@@ -953,62 +1537,172 @@ def extract_emotion_locally(
     ):
         result["emotion_direction"] = "INTENSIFY"
 
+    # Explicit requests for escapist entertainment
     elif re.search(
-        r"\b(forget everything|escape reality|"
-        r"distract me|take my mind off)\b",
+        r"\b(forget everything|forget a bad day|"
+        r"forget about my bad day|forget my problems|"
+        r"escape reality|distract me|take my mind off|"
+        r"take my mind off my problems)\b",
         message,
     ):
         result["emotion_direction"] = "ESCAPE"
 
-    elif current and (desired or experiences):
-        if current in desired:
-            result["emotion_direction"] = "MATCH"
-        else:
-            result["emotion_direction"] = "CHANGE"
-
-    elif desired or experiences:
-        result["emotion_direction"] = "EXPLORE"
-
+    # Explicit requests to maintain a positive mood
     elif current and re.search(
-        r"\b(keep me happy|stay happy|same mood)\b",
+        r"\b(keep me happy|stay happy|same mood|"
+        r"keep this feeling)\b",
         message,
     ):
         result["emotion_direction"] = "MAINTAIN"
 
-    # --------------------------------------------------------
+    # Explicit mood transformation requests
+    elif current and re.search(
+        r"\b(feel better|cheer me up|lift my mood|"
+        r"change my mood|improve my mood|"
+        r"get out of this mood|turn my day around|"
+        r"bad day|rough day|tough day|"
+        r"kuch achha dikhao|kuch accha dikhao|"
+        r"mood achha karo|mood fresh karo)\b",
+        message,
+    ):
+        result["emotion_direction"] = "CHANGE"
+
+    # Matching the current emotion with a desired emotion
+    elif current and desired and current in desired:
+        result["emotion_direction"] = "MATCH"
+
+    # Different desired emotion means mood transformation
+    elif current and desired and current not in desired:
+        result["emotion_direction"] = "CHANGE"
+
+    # A desired experience alone does not imply mood transformation
+    elif desired or experiences:
+        result["emotion_direction"] = "EXPLORE"
+
+
     # TARGET EMOTION
-    # --------------------------------------------------------
 
     if desired:
         result["target_emotion"] = desired[0]
 
-    # --------------------------------------------------------
-    # INTENT CLASSIFICATION
-    # --------------------------------------------------------
+    # A standalone emotion word can also be a movie title.
+    # Ask for clarification rather than guessing.
+    if re.fullmatch(r"[a-z][a-z'’-]*", message):
+        possible_emotion = normalize_emotion(message)
 
-    movie_request = bool(
-        re.search(
-            r"\b(movie|movies|film|films|watch|recommend|"
-            r"suggest|show me|find me|looking for)\b",
-            message,
-        )
+        if possible_emotion in PRIMARY_EMOTIONS:
+            result["movie_title_query"] = original_message if "original_message" in locals() else message
+            result["clarification_needed"] = True
+            result["clarification_question"] = (
+                f"Do you mean the movie titled '{message}', "
+                f"or movies that make you feel {message}?"
+            )
+            result["intent"] = "movie_search"
+            result["confidence"] = 0.5
+            return validate_extraction(result)
+
+    # Explicit current-to-desired mood transformation phrases.
+    # This supplements the general rule-based emotion detection.
+    if re.search(r"\b(i feel|i am|i'm)\s+(sad|unhappy|down)\b", message):
+        if "sadness" in PRIMARY_EMOTIONS and "sadness" not in result["current_emotions"]:
+            result["current_emotions"].append("sadness")
+        if result["current_emotions"]:
+            result["current_emotion"] = result["current_emotions"][0]
+
+    if re.search(
+        r"\b(make me happy|feel happy|cheer me up|"
+        r"something to make me happy|mood better)\b",
+        message,
+    ):
+        _add_supported_emotion(result, "happiness")
+
+    if re.search(r"\b(i feel|i am|i'm)\s+(sad|unhappy|down)\b", message) and (
+        "happiness" in result["desired_emotions"]
+        or "feel_good" in result["desired_experiences"]
+    ):
+        result["emotion_direction"] = "CHANGE"
+
+    # Extract title from explicit movie-detail questions.
+    detail_match = re.match(
+        r"^\s*(?:tell me about|explain|plot of|story of|"
+        r"who directed|cast of|actor in)\s+(.+?)\s*[?.!]*\s*$",
+        original_message,
+        re.IGNORECASE,
     )
+    if detail_match:
+        extracted_title = detail_match.group(1).strip(" \t.,!?\"'")
+        if extracted_title:
+            result["movie_title_query"] = extracted_title
 
-    if result["desired_experiences"] or result["desired_emotions"]:
+    # INTENT CLASSIFICATION
 
-        if current and result["emotion_direction"] in [
-            "CHANGE",
-            "INTENSIFY",
-        ]:
-            result["intent"] = "mood_transformation"
-        else:
-            result["intent"] = "emotion_based_recommendation"
+    if re.search(
+        r"\b(compare|comparison|difference between)\b",
+        message,
+    ):
+        result["intent"] = "movie_comparison"
+
+    elif re.search(
+        r"\b(tell me about|explain|plot of|story of|"
+        r"who directed|cast of|actor in)\b",
+        message,
+    ):
+        result["intent"] = "movie_details"
+
+    elif (
+        result["current_emotions"]
+        and result["emotion_direction"] == "CHANGE"
+    ):
+        result["intent"] = "mood_transformation"
+
+    elif (
+        len(result["current_emotions"]) > 1
+        or len(desired) > 1
+    ):
+        result["intent"] = "mixed_emotion_recommendation"
+
+    elif (
+        re.search(r"\b(recommend|suggest|show me|find me)\b", message)
+        and (
+            result["language"]
+            or result["release_year"]
+            or result["ending_preference"] != "any"
+            or result["avoid"]
+        )
+    ):
+        result["intent"] = "genre_based_recommendation"
+
+    # Explicit genres take priority over inferred experiences.
+    # Preserve story-based intent when story preferences are
+    # the main request and no desired emotion/experience exists.
+    elif result["genres"] and (
+        not result["story_preferences"]
+        or result["desired_experiences"]
+        or desired
+    ):
+        result["intent"] = "genre_based_recommendation"
+
+    elif result["desired_experiences"] or desired:
+        result["intent"] = "emotion_based_recommendation"
+
+    elif result["story_preferences"]:
+        result["intent"] = "story_based_recommendation"
 
     elif result["genres"]:
         result["intent"] = "genre_based_recommendation"
 
-    elif movie_request:
-        result["intent"] = "emotion_based_recommendation"
+    elif re.search(
+        r"\b(similar to|movies like|films like)\b",
+        message,
+    ):
+        result["intent"] = "movie_search"
+
+    elif re.search(
+        r"\b(movie|movies|film|films|watch|"
+        r"recommend|suggest|show me|find me)\b",
+        message,
+    ):
+        result["intent"] = "movie_search"
 
     else:
         result["intent"] = "general_conversation"
@@ -1019,7 +1713,7 @@ def extract_emotion_locally(
 
 
 # ============================================================
-# 7. MAIN EMOTION EXTRACTION FUNCTION
+# 9. MAIN EMOTION EXTRACTION FUNCTION
 # ============================================================
 
 def extract_emotion_and_intent(
@@ -1027,43 +1721,67 @@ def extract_emotion_and_intent(
     conversation_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Main extraction function.
+    Main hybrid extraction function.
 
-    Gemini is the primary extraction engine.
-    Local extraction is used when Gemini fails.
+    Gemini:
+        Understands natural language, emotion and intent.
+
+    Python:
+        Validates AI output and provides local fallback.
     """
 
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("User message cannot be empty.")
 
+    cleaned_message = user_message.strip()
+
     prompt = build_extraction_prompt(
-        user_message=user_message.strip(),
+        user_message=cleaned_message,
         conversation_context=conversation_context,
     )
 
     try:
         gemini_response = generate_response(prompt)
 
-        extracted_data = parse_gemini_json(gemini_response)
+        extracted_data = parse_gemini_json(
+            gemini_response
+        )
 
-        return validate_extraction(extracted_data)
+        validated_data = validate_extraction(
+            extracted_data
+        )
+
+        logger.info(
+            "Gemini extraction successful. Intent: %s, Confidence: %.2f",
+            validated_data["intent"],
+            validated_data["confidence"],
+        )
+
+        return validated_data
 
     except Exception as error:
 
         logger.warning(
             "Gemini emotion extraction failed. "
-            "Using local extraction fallback. Error: %s",
+            "Using local Python fallback. Error: %s",
             error,
         )
 
-        return extract_emotion_locally(
-            user_message=user_message.strip(),
+        fallback_result = extract_emotion_locally(
+            user_message=cleaned_message,
             conversation_context=conversation_context,
         )
 
+        logger.info(
+            "Local extraction completed. Intent: %s",
+            fallback_result["intent"],
+        )
+
+        return fallback_result
+
 
 # ============================================================
-# 8. SIMPLE ALIAS
+# 10. SIMPLE ALIAS
 # ============================================================
 
 def extract_user_intent(
@@ -1079,7 +1797,7 @@ def extract_user_intent(
 
 
 # ============================================================
-# 9. LOCAL FALLBACK TEST
+# 11. LOCAL FALLBACK TEST
 # ============================================================
 
 if __name__ == "__main__":
@@ -1106,6 +1824,13 @@ if __name__ == "__main__":
         "I don't want horror movies.",
         "I want a psychological thriller.",
         "I want a movie without romance.",
+        "I'm anxious and mentally exhausted. Suggest something relaxing.",
+        "I want a realistic romantic story with emotional depth.",
+        "I want a movie without a sad ending.",
+        "I want a thriller but no horror or violence.",
+        "I want something lighthearted, not complicated.",
+        "I want a movie with strong chemistry and a happy ending.",
+        "I want a movie that makes me feel hopeful.",
     ]
 
     print("\n========== FEELFLIX LOCAL EMOTION TEST ==========\n")
@@ -1118,14 +1843,15 @@ if __name__ == "__main__":
 
         print("INTENT:", result["intent"])
         print("CURRENT EMOTION:", result["current_emotion"])
+        print("CURRENT EMOTIONS:", result["current_emotions"])
         print("DESIRED EMOTIONS:", result["desired_emotions"])
         print("DESIRED EXPERIENCES:", result["desired_experiences"])
         print("EMOTION DIRECTION:", result["emotion_direction"])
         print("INTENSITY:", result["intensity"])
         print("GENRES:", result["genres"])
+        print("STORY PREFERENCES:", result["story_preferences"])
         print("LANGUAGE:", result["language"])
         print("RELEASE YEAR:", result["release_year"])
         print("ENDING:", result["ending_preference"])
         print("AVOID:", result["avoid"])
-
-        print("-" * 60)
+        print("-" * 70)

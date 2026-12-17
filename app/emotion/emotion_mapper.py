@@ -1,4 +1,3 @@
-
 from typing import Any, Dict, List
 
 from app.emotion.emotion_taxonomy import (
@@ -114,9 +113,16 @@ EXPERIENCE_MOVIE_TAGS = {
         "uplifting",
         "positive",
         "cheerful",
-        "funny",
         "wholesome",
         "feel_good",
+    ],
+
+    "playful": [
+        "funny",
+        "comedy",
+        "humorous",
+        "lighthearted",
+        "playful",
     ],
 
     "cute_romance": [
@@ -248,7 +254,9 @@ EXPERIENCE_MOVIE_TAGS = {
 # 3. GET TAGS FOR A PRIMARY EMOTION
 # ============================================================
 
-def get_emotion_movie_tags(emotion: str) -> List[str]:
+def get_emotion_movie_tags(
+    emotion: str,
+) -> List[str]:
     """
     Return movie tags associated with a primary emotion.
     """
@@ -261,7 +269,10 @@ def get_emotion_movie_tags(emotion: str) -> List[str]:
     if emotion not in PRIMARY_EMOTIONS:
         return []
 
-    return EMOTION_MOVIE_TAGS.get(emotion, []).copy()
+    return EMOTION_MOVIE_TAGS.get(
+        emotion,
+        [],
+    ).copy()
 
 
 # ============================================================
@@ -300,7 +311,7 @@ def get_experience_search_keywords(
     experience: str,
 ) -> List[str]:
     """
-    Return searchable keywords for a movie experience.
+    Return searchable keywords for an emotional experience.
 
     Uses the original taxonomy keyword mapping.
     """
@@ -348,11 +359,14 @@ def map_emotion_to_movie_criteria(
 
     return {
         "emotion": emotion,
+
         "emotional_subcategories": PRIMARY_EMOTIONS[
             emotion
         ]["subcategories"].copy(),
 
-        "movie_tags": get_emotion_movie_tags(emotion),
+        "movie_tags": get_emotion_movie_tags(
+            emotion
+        ),
     }
 
 
@@ -410,17 +424,60 @@ def map_experience_to_movie_criteria(
 
 
 # ============================================================
-# 8. MAP USER CLASSIFICATION TO MOVIE CRITERIA
+# 8. CLEAN STRING LIST
+# ============================================================
+
+def _clean_string_list(
+    value: Any,
+) -> List[str]:
+    """
+    Normalize a string/list input and remove duplicates safely.
+    """
+
+    if isinstance(value, str):
+        values = [value]
+
+    elif isinstance(value, list):
+        values = value
+
+    else:
+        return []
+
+    cleaned = []
+    seen = set()
+
+    for item in values:
+
+        if not isinstance(item, str):
+            continue
+
+        item = item.strip()
+
+        if not item:
+            continue
+
+        key = item.lower()
+
+        if key not in seen:
+            cleaned.append(item)
+            seen.add(key)
+
+    return cleaned
+
+
+# ============================================================
+# 9. MAP USER CLASSIFICATION TO MOVIE CRITERIA
 # ============================================================
 
 def map_user_preferences(
     classification: Dict[str, Any],
 ) -> Dict[str, Any]:
     """
-    Convert the classifier output into movie-search criteria.
+    Convert classifier output into movie-search criteria.
 
-    Current emotion and desired experience are kept separate.
-    The desired experience receives recommendation priority.
+    Current emotion(s) are contextual signals only.
+    Desired emotions and desired experiences generate
+    recommendation tags.
     """
 
     if not isinstance(classification, dict):
@@ -428,28 +485,65 @@ def map_user_preferences(
             "Classification must be a dictionary."
         )
 
+    # --------------------------------------------------------
+    # Read current emotions
+    # --------------------------------------------------------
+
+    current_emotions = _clean_string_list(
+        classification.get(
+            "current_emotions",
+            [],
+        )
+    )
+
     current_emotion = classification.get(
         "current_emotion"
     )
 
-    desired_emotions = classification.get(
-        "desired_emotions",
-        [],
-    )
+    if isinstance(current_emotion, str):
+        current_emotion = current_emotion.strip() or None
 
-    desired_experiences = classification.get(
-        "desired_experiences",
-        [],
-    )
+    else:
+        current_emotion = None
 
-    if not isinstance(desired_emotions, list):
-        desired_emotions = []
+    # Backward compatibility with older extraction output.
+    if not current_emotions and current_emotion:
+        current_emotions = [current_emotion]
 
-    if not isinstance(desired_experiences, list):
-        desired_experiences = []
+    # Preserve a primary singular value for older consumers.
+    if not current_emotion and current_emotions:
+        current_emotion = current_emotions[0]
 
     # --------------------------------------------------------
-    # Map current emotion
+    # Read desired preferences
+    # --------------------------------------------------------
+
+    desired_emotions = _clean_string_list(
+        classification.get(
+            "desired_emotions",
+            [],
+        )
+    )
+
+    desired_experiences = _clean_string_list(
+        classification.get(
+            "desired_experiences",
+            [],
+        )
+    )
+
+    target_emotion = classification.get(
+        "target_emotion"
+    )
+
+    if isinstance(target_emotion, str):
+        target_emotion = target_emotion.strip() or None
+
+    else:
+        target_emotion = None
+
+    # --------------------------------------------------------
+    # Map primary current emotion
     # --------------------------------------------------------
 
     current_emotion_criteria = map_emotion_to_movie_criteria(
@@ -457,18 +551,53 @@ def map_user_preferences(
     )
 
     # --------------------------------------------------------
-    # Map desired emotions
+    # Map all current emotions
     # --------------------------------------------------------
 
-    desired_emotion_criteria = []
+    current_emotions_criteria = []
 
-    for emotion in desired_emotions:
+    for emotion in current_emotions:
+
         criteria = map_emotion_to_movie_criteria(
             emotion
         )
 
         if criteria["emotion"]:
-            desired_emotion_criteria.append(criteria)
+            current_emotions_criteria.append(
+                criteria
+            )
+
+    # --------------------------------------------------------
+    # Map desired emotions and target emotion
+    # --------------------------------------------------------
+
+    desired_emotion_values = list(
+        desired_emotions
+    )
+
+    if (
+        target_emotion
+        and target_emotion.lower() not in {
+            value.lower()
+            for value in desired_emotion_values
+        }
+    ):
+        desired_emotion_values.append(
+            target_emotion
+        )
+
+    desired_emotion_criteria = []
+
+    for emotion in desired_emotion_values:
+
+        criteria = map_emotion_to_movie_criteria(
+            emotion
+        )
+
+        if criteria["emotion"]:
+            desired_emotion_criteria.append(
+                criteria
+            )
 
     # --------------------------------------------------------
     # Map desired experiences
@@ -477,12 +606,15 @@ def map_user_preferences(
     desired_experience_criteria = []
 
     for experience in desired_experiences:
+
         criteria = map_experience_to_movie_criteria(
             experience
         )
 
         if criteria["experience"]:
-            desired_experience_criteria.append(criteria)
+            desired_experience_criteria.append(
+                criteria
+            )
 
     # --------------------------------------------------------
     # Collect recommendation tags
@@ -490,12 +622,16 @@ def map_user_preferences(
 
     recommendation_tags = []
 
+    # Only desired emotions generate recommendation tags.
     for criteria in desired_emotion_criteria:
+
         recommendation_tags.extend(
             criteria["movie_tags"]
         )
 
+    # Desired experiences also generate recommendation tags.
     for criteria in desired_experience_criteria:
+
         recommendation_tags.extend(
             criteria["movie_tags"]
         )
@@ -505,8 +641,22 @@ def map_user_preferences(
         dict.fromkeys(recommendation_tags)
     )
 
+    # --------------------------------------------------------
+    # Return mapped preferences
+    # --------------------------------------------------------
+
     return {
         "current_emotion": current_emotion_criteria,
+
+        "current_emotions": current_emotions_criteria,
+
+        "target_emotion": (
+            map_emotion_to_movie_criteria(
+                target_emotion
+            )
+            if target_emotion
+            else None
+        ),
 
         "desired_emotions": desired_emotion_criteria,
 
@@ -525,7 +675,7 @@ def map_user_preferences(
 
 
 # ============================================================
-# 9. GET ALL SUPPORTED MAPPINGS
+# 10. GET ALL SUPPORTED MAPPINGS
 # ============================================================
 
 def get_all_emotion_mappings() -> Dict[str, Any]:

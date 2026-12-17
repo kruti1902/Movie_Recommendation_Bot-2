@@ -1,12 +1,15 @@
+
 """
 FeelFlix - Gemini AI Integration
 
 Connects the application to Gemini.
 Provides AI response generation with timeout protection,
-controlled retries and error handling.
+controlled retries, structured JSON output and error handling.
 """
 
+import json
 import logging
+import time
 
 from google import genai
 from google.genai import types
@@ -32,9 +35,12 @@ logger = logging.getLogger(__name__)
 
 GEMINI_TIMEOUT_MS = 20000
 
-# Keep retries limited. Repeated retries can increase
-# response time, especially when Gemini is unavailable.
+# SDK-level retries
 GEMINI_RETRY_ATTEMPTS = 1
+
+# Application-level retries
+GEMINI_MAX_ATTEMPTS = 3
+GEMINI_RETRY_DELAY = 5
 
 
 # =====================================================
@@ -87,6 +93,11 @@ def classify_gemini_error(error):
         or getattr(error, "status_code", None)
     )
 
+    try:
+        status_code = int(status_code)
+    except (TypeError, ValueError):
+        status_code = None
+
     if (
         status_code == 429
         or "resource_exhausted" in error_message
@@ -108,6 +119,9 @@ def classify_gemini_error(error):
         status_code in (500, 502, 503)
         or "servererror" in error_message
         or "internal server error" in error_message
+        or "503" in error_message
+        or "502" in error_message
+        or "500" in error_message
     ):
         return "server_error"
 
@@ -115,7 +129,61 @@ def classify_gemini_error(error):
 
 
 # =====================================================
-# 6. GENERATE AI RESPONSE
+# 6. GEMINI REQUEST WITH CONTROLLED RETRIES
+# =====================================================
+
+def generate_content_with_retry(**kwargs):
+    """
+    Execute a Gemini request with controlled retries.
+
+    Retries temporary server errors and timeouts.
+    Does not retry quota or general errors.
+    """
+
+    for attempt in range(1, GEMINI_MAX_ATTEMPTS + 1):
+
+        try:
+
+            return client.models.generate_content(
+                **kwargs
+            )
+
+        except Exception as error:
+
+            error_type = classify_gemini_error(error)
+
+            retryable_errors = (
+                "server_error",
+                "timeout"
+            )
+
+            if error_type not in retryable_errors:
+                raise
+
+            if attempt >= GEMINI_MAX_ATTEMPTS:
+                logger.error(
+                    "Gemini failed after %s attempts.",
+                    GEMINI_MAX_ATTEMPTS
+                )
+                raise
+
+            delay = GEMINI_RETRY_DELAY * attempt
+
+            logger.warning(
+                "Gemini temporary error: %s. "
+                "Attempt %s/%s failed. "
+                "Retrying in %s seconds.",
+                error_type,
+                attempt,
+                GEMINI_MAX_ATTEMPTS,
+                delay
+            )
+
+            time.sleep(delay)
+
+
+# =====================================================
+# 7. GENERATE AI RESPONSE
 # =====================================================
 
 def generate_response(prompt: str) -> str:
@@ -140,7 +208,7 @@ def generate_response(prompt: str) -> str:
 
         logger.info("Sending request to Gemini...")
 
-        response = client.models.generate_content(
+        response = generate_content_with_retry(
             model=settings.GEMINI_MODEL,
             contents=prompt,
         )
@@ -240,7 +308,195 @@ def generate_response(prompt: str) -> str:
 
 
 # =====================================================
-# 7. TEST GEMINI CONNECTION
+# 8. GENERATE STRUCTURED JSON RESPONSE
+# =====================================================
+
+def generate_json_response(
+    prompt: str,
+    response_schema
+) -> dict:
+    """
+    Generate a structured JSON response using Gemini.
+
+    This helper is intended for:
+        - Intent extraction
+        - Emotion extraction
+        - Movie preference extraction
+        - Structured query understanding
+
+    Args:
+        prompt:
+            Instructions sent to Gemini.
+
+        response_schema:
+            JSON schema or supported Pydantic schema
+            defining the expected response structure.
+
+    Returns:
+        Parsed Python dictionary or list.
+
+    Raises:
+        ValueError:
+            If prompt or response schema is invalid.
+
+        RuntimeError:
+            If Gemini request fails or returns invalid JSON.
+
+    Important:
+        This function only extracts structured information.
+        Backend services must validate and execute movie searches.
+    """
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Prompt cannot be empty.")
+
+    if response_schema is None:
+        raise ValueError(
+            "A response schema is required for structured output."
+        )
+
+    try:
+
+        logger.info(
+            "Sending structured JSON request to Gemini..."
+        )
+
+        response = generate_content_with_retry(
+            model=settings.GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=response_schema,
+            )
+        )
+
+        response_text = getattr(
+            response,
+            "text",
+            None
+        )
+
+        if (
+            not isinstance(response_text, str)
+            or not response_text.strip()
+        ):
+            logger.warning(
+                "Gemini returned an empty structured response."
+            )
+
+            raise RuntimeError(
+                "Gemini returned an empty structured response."
+            )
+
+        # ---------------------------------------------
+        # PARSE JSON RESPONSE
+        # ---------------------------------------------
+
+        try:
+
+            parsed_response = json.loads(
+                response_text
+            )
+
+        except json.JSONDecodeError as error:
+
+            logger.error(
+                "Gemini returned invalid JSON: %s",
+                error
+            )
+
+            raise RuntimeError(
+                "Gemini returned an invalid JSON response."
+            ) from error
+
+        # ---------------------------------------------
+        # VALIDATE RESPONSE TYPE
+        # ---------------------------------------------
+
+        if not isinstance(
+            parsed_response,
+            (dict, list)
+        ):
+
+            raise RuntimeError(
+                "Gemini JSON response must be an object or list."
+            )
+
+        logger.info(
+            "Gemini structured JSON response received successfully."
+        )
+
+        return parsed_response
+
+    except Exception as error:
+
+        error_type = classify_gemini_error(error)
+        error_message = str(error)
+
+        # ---------------------------------------------
+        # HANDLE QUOTA ERROR - HTTP 429
+        # ---------------------------------------------
+
+        if error_type == "quota":
+
+            logger.error(
+                "Gemini structured request quota exhausted (429)."
+            )
+
+            raise RuntimeError(
+                "GEMINI_QUOTA_EXHAUSTED: "
+                "Gemini API quota has been reached. "
+                "Check your Google AI Studio quota or billing."
+            ) from error
+
+        # ---------------------------------------------
+        # HANDLE TIMEOUT - HTTP 504
+        # ---------------------------------------------
+
+        if error_type == "timeout":
+
+            logger.warning(
+                "Gemini structured request timed out."
+            )
+
+            raise RuntimeError(
+                "GEMINI_TIMEOUT: "
+                "Gemini did not respond within the allowed time. "
+                "Please try again."
+            ) from error
+
+        # ---------------------------------------------
+        # HANDLE SERVER ERRORS
+        # ---------------------------------------------
+
+        if error_type == "server_error":
+
+            logger.error(
+                "Gemini structured request server error."
+            )
+
+            raise RuntimeError(
+                "GEMINI_SERVER_ERROR: "
+                "Gemini is temporarily unavailable. "
+                "Please try again later."
+            ) from error
+
+        # ---------------------------------------------
+        # HANDLE OTHER ERRORS
+        # ---------------------------------------------
+
+        logger.error(
+            "Gemini structured request failed: %s",
+            error_message
+        )
+
+        raise RuntimeError(
+            f"Gemini structured request failed: {error_message}"
+        ) from error
+
+
+# =====================================================
+# 9. TEST GEMINI CONNECTION
 # =====================================================
 
 def test_gemini_connection() -> bool:
@@ -278,7 +534,7 @@ def test_gemini_connection() -> bool:
 
 
 # =====================================================
-# 8. MAIN
+# 10. MAIN
 # =====================================================
 
 if __name__ == "__main__":

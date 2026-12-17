@@ -380,3 +380,187 @@ if __name__ == "__main__":
             "Dataset validation failed: %s",
             error
         )
+
+def validate_poster_urls(df):
+    """Check whether poster URLs have valid HTTP/HTTPS formats."""
+
+    if "poster_path" not in df.columns:
+        return {
+            "valid_posters": 0,
+            "invalid_posters": 0,
+            "missing_posters": len(df),
+        }
+
+    urls = df["poster_path"].fillna("").astype(str).str.strip()
+
+    valid = urls.str.match(
+        r"^https?://\S+$",
+        case=False,
+        na=False,
+    )
+
+    results = {
+        "valid_posters": int(valid.sum()),
+        "invalid_posters": int(
+            ((~valid) & (urls != "")).sum()
+        ),
+        "missing_posters": int((urls == "").sum()),
+    }
+
+    logger.info("Poster URL validation: %s", results)
+
+    return results
+
+
+
+
+def validate_title_year_duplicates(df):
+    """Identify possible duplicate movies using title and year."""
+
+    if not {"title", "release_year"}.issubset(df.columns):
+        return {"duplicate_title_year_records": None}
+
+    temp = df.copy()
+
+    temp["_normalized_title"] = (
+        temp["title"]
+        .fillna("")
+        .astype(str)
+        .str.lower()
+        .str.strip()
+        .str.replace(r"\s+", " ", regex=True)
+    )
+
+    temp["_normalized_year"] = pd.to_numeric(
+        temp["release_year"],
+        errors="coerce",
+    )
+
+    valid_keys = (
+        temp["_normalized_title"].ne("")
+        & temp["_normalized_year"].notna()
+    )
+
+    duplicate_count = int(
+        temp.loc[valid_keys].duplicated(
+            subset=["_normalized_title", "_normalized_year"],
+            keep=False,
+        ).sum()
+    )
+
+    logger.info(
+        "Duplicate title-year records: %s",
+        duplicate_count,
+    )
+
+    return {
+        "duplicate_title_year_records": duplicate_count
+    }
+
+
+
+
+def validate_optional_movie_fields(df):
+    """Report missing optional movie information."""
+
+    optional_columns = [
+        "overview",
+        "genres",
+        "rating",
+        "vote_count",
+        "popularity",
+        "poster_path",
+        "language",
+    ]
+
+    results = {}
+
+    for column in optional_columns:
+
+        if column not in df.columns:
+            results[column] = len(df)
+            continue
+
+        missing = int(
+            df[column].isna().sum()
+            + df[column].fillna("").astype(str).str.strip().eq("").sum()
+            if df[column].dtype == object
+            else df[column].isna().sum()
+        )
+
+        results[column] = min(missing, len(df))
+
+    logger.info("Missing optional metadata: %s", results)
+
+    return results
+
+
+
+
+def validate_mymoviedb_dataset(
+    file_path=None,
+):
+    """
+    Validate the cleaned MyMovieDB dataset.
+
+    This function only reads and validates the CSV.
+    It does not modify PostgreSQL or any source file.
+    """
+
+    if file_path is None:
+        file_path = (
+            PROJECT_ROOT
+            / "datasets"
+            / "processed"
+            / "mymoviedb_cleaned.csv"
+        )
+
+    file_path = Path(file_path)
+
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Cleaned MyMovieDB dataset not found: {file_path}"
+        )
+
+    df = pd.read_csv(file_path)
+
+    logger.info(
+        "Validating MyMovieDB | Records: %s",
+        len(df),
+    )
+
+    results = generate_validation_report(df)
+
+    results["posters"] = validate_poster_urls(df)
+
+    results["title_year_duplicates"] = (
+        validate_title_year_duplicates(df)
+    )
+
+    results["optional_metadata"] = (
+        validate_optional_movie_fields(df)
+    )
+
+    print("\n========== MYMOVIEDB VALIDATION ==========")
+
+    print("Total records:", len(df))
+    print("Valid posters:", results["posters"]["valid_posters"])
+    print("Invalid posters:", results["posters"]["invalid_posters"])
+    print("Missing posters:", results["posters"]["missing_posters"])
+
+    print(
+        "Duplicate title-year records:",
+        results["title_year_duplicates"]["duplicate_title_year_records"],
+    )
+
+    print("\nMissing optional metadata:")
+
+    for field, count in results["optional_metadata"].items():
+        print(f"{field}: {count}")
+
+    print(
+        "\nValidation status:",
+        "PASSED" if results["is_valid"] else "FAILED",
+    )
+
+    return results

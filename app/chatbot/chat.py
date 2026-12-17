@@ -3,7 +3,7 @@
 FeelFlix - Main Chatbot Controller
 
 Connects:
-1. Query parser
+1. Hybrid query parser
 2. Emotion engine
 3. Conversation context
 4. Movie recommendation pipeline
@@ -15,17 +15,20 @@ Connects:
 import logging
 import re
 
-from app.chatbot.query_parser import parse_user_query, detect_language
+from app.chatbot.query_parser import (
+    parse_user_query,
+    detect_language,
+)
 
 from app.chatbot.conversation_context import (
     create_conversation_context,
     update_conversation_context,
     add_assistant_message,
     get_conversation_summary,
+    update_recommendation_history,
 )
 
 from app.llm import generate_response
-
 from app.db import SessionLocal
 
 from app.services.recommendation_service import (
@@ -215,7 +218,7 @@ def _extract_search_text(user_message):
         )
 
         if match:
-            search_text = match.group(1).strip(" \"'?.!")
+            search_text = match.group(1).strip(" \"'?!.")
 
             if search_text:
                 return search_text
@@ -462,14 +465,12 @@ def _format_movie_details_response(result, requested_title):
 # HELPER FUNCTIONS
 # --------------------------------------------------
 
-def _merge_selected_filters(parsed_query, selected_filters, user_message):
-    """Combine sidebar filters with the latest explicit chat preferences.
-
-    Precedence:
-    1. Sidebar selections provide defaults.
-    2. Explicit preferences in the current message override matching sidebar fields.
-    3. Older conversation preferences do not override the current sidebar selection.
-    """
+def _merge_selected_filters(
+    parsed_query,
+    selected_filters,
+    user_message,
+):
+    """Combine sidebar filters with latest explicit chat preferences."""
 
     if not isinstance(parsed_query, dict):
         parsed_query = {}
@@ -480,59 +481,76 @@ def _merge_selected_filters(parsed_query, selected_filters, user_message):
         selected_filters = {}
 
     supported_fields = {
-        "language", "genres", "release_year", "min_year", "max_year",
-        "min_runtime", "max_runtime", "min_rating", "max_rating",
-        "ending_preference", "desired_emotions",
-        "desired_experiences", "avoid",
-        "content_rating", "themes", "keywords", "streaming_providers",
+        "language",
+        "genres",
+        "release_year",
+        "min_year",
+        "max_year",
+        "min_runtime",
+        "max_runtime",
+        "min_rating",
+        "max_rating",
+        "ending_preference",
+        "desired_emotions",
+        "desired_experiences",
+        "current_emotion",
+        "current_emotions",
+        "avoid",
+        "content_rating",
+        "themes",
+        "keywords",
+        "streaming_providers",
         "is_happy_ending",
     }
 
     def has_filter_value(value):
         if value is None or value == "":
             return False
+
         if isinstance(value, (list, tuple, set, dict)) and not value:
             return False
+
         return True
 
-    # Sidebar selections are the defaults.
+    # Sidebar selections provide defaults.
     for field in supported_fields:
+
         value = selected_filters.get(field)
+
         if not has_filter_value(value):
             continue
+
         if field == "ending_preference" and str(value).lower() == "any":
             continue
+
         parsed_query[field] = value
 
-    # Override only with fields explicitly extracted from the latest message.
-    # raw_extraction includes conversation history and must not be used here.
+    # Latest explicit extraction overrides sidebar defaults.
     latest = parsed_query.get("latest_extraction", {})
+
     if not isinstance(latest, dict):
         latest = {}
 
-    for field in (
-        "language", "genres", "release_year", "min_year", "max_year",
-        "min_runtime", "max_runtime", "min_rating", "max_rating",
-        "ending_preference", "desired_emotions",
-        "desired_experiences", "avoid",
-        "content_rating", "themes", "keywords", "streaming_providers",
-        "is_happy_ending",
-    ):
+    for field in supported_fields:
+
         value = latest.get(field)
+
         if not has_filter_value(value):
             continue
+
         if field == "ending_preference" and str(value).lower() == "any":
             continue
+
         parsed_query[field] = value
 
-    # Explicit language in the current message takes precedence as well.
+    # Explicit language detection.
     message_language = detect_language(user_message)
+
     if message_language:
         parsed_query["language"] = message_language
 
-    # Keep a copy of sidebar selections for response/debug visibility.
-    # The recommendation service still receives the merged query above.
     parsed_query["selected_filters"] = dict(selected_filters)
+
     return parsed_query
 
 
@@ -670,13 +688,23 @@ def _generate_fallback_response(
     if _needs_clarification(parsed_query):
         return _get_clarification_question(parsed_query)
 
-    # Support multiple current emotions.
-    current_emotions = conversation_context.get(
+    if not isinstance(conversation_context, dict):
+        conversation_context = {}
+
+    if not isinstance(parsed_query, dict):
+        parsed_query = {}
+
+    current_emotions = parsed_query.get(
         "current_emotions",
         [],
     )
 
-    # Backward compatibility with the older context structure.
+    if not current_emotions:
+        current_emotions = conversation_context.get(
+            "current_emotions",
+            [],
+        )
+
     if not current_emotions:
         current_mood = conversation_context.get(
             "current_mood"
@@ -685,13 +713,20 @@ def _generate_fallback_response(
         if current_mood:
             current_emotions = [current_mood]
 
-    # Support the new plural experience field.
-    desired = conversation_context.get(
+    if isinstance(current_emotions, str):
+        current_emotions = [current_emotions]
+
+    desired = parsed_query.get(
         "desired_experiences",
         [],
     )
 
-    # Backward compatibility with the older singular field.
+    if not desired:
+        desired = conversation_context.get(
+            "desired_experiences",
+            [],
+        )
+
     if not desired:
         desired = conversation_context.get(
             "desired_experience",
@@ -738,19 +773,86 @@ def _generate_fallback_response(
 def _process_recommendation_request(
     user_message,
     parsed_query,
+    conversation_context=None,
 ):
     """Retrieve, filter, rank and explain recommendations."""
+
+    # Default count
+    requested_limit = 10
+
+    # First, check whether the parser already extracted a count.
+    if isinstance(parsed_query, dict):
+        for key in (
+            "requested_count",
+            "result_count",
+            "number_of_movies",
+            "limit",
+        ):
+            value = parsed_query.get(key)
+
+            if (
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and 1 <= value <= 100
+            ):
+                requested_limit = value
+                break
+
+    # Also detect counts directly from natural-language messages.
+    if isinstance(user_message, str):
+        count_patterns = (
+            r"\b(\d{1,3})\s*(?:movies?|films?|recommendations?)\b",
+            r"\b(?:top|best|give me|show me|recommend)\s+(\d{1,3})\b",
+        )
+
+        for pattern in count_patterns:
+            match = re.search(pattern, user_message, re.IGNORECASE)
+
+            if match:
+                number = int(match.group(1))
+
+                if 1 <= number <= 100:
+                    requested_limit = number
+                    break
+
+    if not isinstance(conversation_context, dict):
+        conversation_context = create_conversation_context()
+
+    # Retrieve the IDs and titles already shown in this search session.
+    excluded_ids = conversation_context.get(
+        "shown_movie_ids", []
+    )
+
+    excluded_titles = conversation_context.get(
+        "shown_movie_titles", []
+    )
 
     recommendation_result = get_recommendations(
         user_query=user_message,
         parsed_query=parsed_query,
-        limit=5,
-        retrieval_limit=50,
+        limit=requested_limit,
+        retrieval_limit=150,
+        exclude_movie_ids=excluded_ids,
+        exclude_movie_titles=excluded_titles,
     )
+
+    if not isinstance(recommendation_result, dict):
+        raise RuntimeError(
+            "Recommendation service returned an invalid result."
+        )
 
     recommendations = recommendation_result.get(
         "recommendations",
         [],
+    )
+
+    if not isinstance(recommendations, list):
+        recommendations = []
+
+    logger.info(
+        "Requested %s recommendations; retrieved %s.",
+        requested_limit,
+        len(recommendations),
     )
 
     explanation = generate_recommendation_response(
@@ -759,14 +861,40 @@ def _process_recommendation_request(
         recommendations=recommendations,
     )
 
+    if not isinstance(explanation, str) or not explanation.strip():
+        explanation = (
+            "I found movies matching your request. "
+            "Here are your recommendations."
+        )
+
+    # Save the movies actually returned to the conversation history.
+    if recommendations:
+        movie_ids = [
+            movie.get("id")
+            for movie in recommendations
+            if isinstance(movie, dict) and movie.get("id") is not None
+        ]
+
+        movie_titles = [
+            movie.get("title")
+            for movie in recommendations
+            if isinstance(movie, dict) and movie.get("title")
+        ]
+
+        conversation_context = update_recommendation_history(
+            context=conversation_context,
+            movie_ids=movie_ids,
+            movie_titles=movie_titles,
+        )
+
     return {
         "recommendation_result": recommendation_result,
         "recommendations": recommendations,
-        "response": explanation,
+        "response": explanation.strip(),
+        "conversation_context": conversation_context,
     }
 
 
-# --------------------------------------------------
 # MAIN CHATBOT CONTROLLER
 # --------------------------------------------------
 
@@ -775,16 +903,7 @@ def process_chat_message(
     conversation_context=None,
     selected_filters=None,
 ):
-    """
-    Main function called whenever a user sends a message.
-
-    Routes messages to:
-    - Database statistics
-    - Movie details
-    - General movie search
-    - Movie recommendations
-    - General conversation
-    """
+    """Process a user message through the FeelFlix chatbot."""
 
     # STEP 1: VALIDATE USER MESSAGE
 
@@ -818,6 +937,50 @@ def process_chat_message(
     if conversation_context is None:
         conversation_context = create_conversation_context()
 
+    # Resolve answers to a previous ambiguous title-versus-mood question.
+    pending_question = (
+        conversation_context.get("pending_clarification")
+        if isinstance(conversation_context, dict)
+        else None
+    )
+
+    if pending_question:
+        title_match = re.search(
+            r"movie titled ['\"]([^'\"]+)['\"]",
+            pending_question,
+            flags=re.IGNORECASE,
+        )
+
+        if title_match:
+            original_term = title_match.group(1).strip()
+            clarification_reply = user_message.lower().strip(" .!?")
+
+            title_replies = {
+                "the movie", "movie", "the film", "film",
+                "the title", "movie title", "the movie title",
+                "i mean the movie", "the movie itself",
+            }
+
+            mood_replies = {
+                "the mood", "mood", "the feeling", "feeling",
+                "the emotion", "emotion", "recommendations",
+                "movie recommendations", "recommend movies",
+                "movies for that mood",
+            }
+
+            if clarification_reply in title_replies:
+                user_message = f"Tell me about {original_term}"
+
+            elif clarification_reply in mood_replies:
+                user_message = (
+                    f"Recommend movies that make me feel {original_term}"
+                )
+
+            else:
+                # Keep the original ambiguity active if the answer
+                # does not clearly select either meaning.
+                user_message = original_term
+
     recommendations = []
     recommendation_result = None
     database_result = None
@@ -825,7 +988,7 @@ def process_chat_message(
     parsed_query = {}
 
     movie_title = None
-    search_text = None
+    assistant_response = ""
 
     # STEP 3: HANDLE DATABASE STATISTICS
 
@@ -887,55 +1050,11 @@ def process_chat_message(
                     "right now. Please try again."
                 )
 
-        # STEP 5: HANDLE GENERAL MOVIE SEARCH
-
-        elif _is_movie_search_request(user_message):
-
-            search_text = _extract_search_text(
-                user_message
-            )
-
-            if search_text:
-
-                try:
-                    logger.info(
-                        "Processing movie database search: %s",
-                        search_text,
-                    )
-
-                    movie_result = _search_movie_database(
-                        search_text
-                    )
-
-                    assistant_response = _format_movie_search_results(
-                        movie_result,
-                        search_text,
-                    )
-
-                except Exception:
-                    logger.exception(
-                        "Movie database search failed."
-                    )
-
-                    assistant_response = (
-                        "I'm unable to search the movie database "
-                        "right now. Please try again."
-                    )
-
-            else:
-
-                assistant_response = (
-                    "What kind of movie would you like me to search for?"
-                )
-
-    # STEP 6: PARSE OTHER USER MESSAGES
-    # Database statistics, movie details and movie searches
-    # do not need to pass through the emotion parser.
+    # STEP 5: PARSE ALL OTHER MESSAGES
 
     should_parse_query = (
         not _is_statistics_request(user_message)
         and not movie_title
-        and not _is_movie_search_request(user_message)
     )
 
     if should_parse_query:
@@ -971,14 +1090,15 @@ def process_chat_message(
         if not isinstance(parsed_query, dict):
             parsed_query = {}
 
-        # STEP 6A: COMBINE OPTIONAL SIDEBAR FILTERS WITH CHAT QUERY
+        # STEP 5A: MERGE SIDEBAR FILTERS
+
         parsed_query = _merge_selected_filters(
             parsed_query=parsed_query,
             selected_filters=selected_filters or {},
             user_message=user_message,
         )
 
-        # STEP 7: UPDATE CONVERSATION CONTEXT
+        # STEP 6: UPDATE CONVERSATION CONTEXT
 
         conversation_context = update_conversation_context(
             context=conversation_context,
@@ -986,39 +1106,79 @@ def process_chat_message(
             user_message=user_message,
         )
 
+        # STEP 7: HANDLE ORDINARY DATABASE SEARCH
+
+        if _is_movie_search_request(user_message):
+
+            try:
+                search_text = (
+                    _extract_search_text(user_message)
+                    or user_message
+                )
+
+                database_result = _search_movie_database(
+                    search_text
+                )
+
+                assistant_response = _format_movie_search_results(
+                    database_result,
+                    search_text,
+                )
+
+                logger.info(
+                    "Database search returned %s movies.",
+                    len(database_result),
+                )
+
+            except Exception:
+                logger.exception("Database movie search failed.")
+
+                assistant_response = (
+                    "I'm unable to search the movie database right now. "
+                    "Please try again."
+                )
+
         # STEP 8: HANDLE CLARIFICATION
 
-        if _needs_clarification(parsed_query):
+        elif _needs_clarification(parsed_query):
 
             assistant_response = _get_clarification_question(
                 parsed_query
             )
 
-        # STEP 9: HANDLE MOVIE RECOMMENDATIONS
+        # STEP 8: HANDLE MOVIE RECOMMENDATIONS
 
         elif _should_generate_recommendations(parsed_query):
 
             try:
                 logger.info(
-                    "Processing movie recommendation request."
+                    "Processing movie recommendation/search request."
                 )
 
                 result = _process_recommendation_request(
                     user_message=user_message,
                     parsed_query=parsed_query,
+                    conversation_context=conversation_context,
                 )
 
-                recommendation_result = result[
+                conversation_context = result.get(
+                    "conversation_context",
+                    conversation_context,
+                )
+
+                recommendation_result = result.get(
                     "recommendation_result"
-                ]
+                )
 
-                recommendations = result[
-                    "recommendations"
-                ]
+                recommendations = result.get(
+                    "recommendations",
+                    [],
+                )
 
-                assistant_response = result[
-                    "response"
-                ]
+                assistant_response = result.get(
+                    "response",
+                    "I couldn't generate a recommendation response.",
+                )
 
                 logger.info(
                     "Chatbot generated %s recommendations.",
@@ -1035,7 +1195,7 @@ def process_chat_message(
                     "right now. Please try again in a moment."
                 )
 
-        # STEP 10: HANDLE GENERAL CONVERSATION
+        # STEP 9: HANDLE GENERAL CONVERSATION
 
         else:
 
@@ -1070,14 +1230,14 @@ def process_chat_message(
                     conversation_context,
                 )
 
-    # STEP 11: SAVE ASSISTANT RESPONSE
+    # STEP 10: SAVE ASSISTANT RESPONSE
 
     conversation_context = add_assistant_message(
         conversation_context,
         assistant_response,
     )
 
-    # STEP 12: RETURN RESPONSE TO FRONTEND
+    # STEP 11: RETURN RESPONSE TO FRONTEND
 
     return {
         "success": True,

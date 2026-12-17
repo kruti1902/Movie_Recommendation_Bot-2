@@ -1,0 +1,900 @@
+
+"""
+FeelFlix - Ranking Service
+
+Ranks movies using emotional relevance, desired experiences,
+semantic similarity, genres, ending preferences, ratings,
+vote confidence, and popularity.
+
+Desired emotional experiences receive priority over the
+user's current emotional state.
+"""
+
+import logging
+from math import isfinite, log1p
+
+
+logger = logging.getLogger(__name__)
+
+
+# =====================================================
+# 1. CONFIGURATION
+# =====================================================
+
+DEFAULT_TOP_K = 10
+
+WEIGHTS = {
+    "experience": 0.27,
+    "emotion": 0.23,
+    "similarity": 0.16,
+    "genre": 0.10,
+    "ending": 0.05,
+    "intensity": 0.04,
+    "rating": 0.10,
+    "popularity": 0.05,
+}
+
+# Bayesian rating defaults.
+# Low-vote movies are pulled towards the database-wide average.
+RATING_PRIOR = 6.0
+RATING_PRIOR_VOTES = 50
+
+
+# =====================================================
+# 2. HELPERS
+# =====================================================
+
+def normalize_text(value):
+    """Normalize text consistently."""
+
+    if value is None:
+        return ""
+
+    return (
+        str(value)
+        .strip()
+        .lower()
+        .replace("-", "_")
+        .replace(" ", "_")
+    )
+
+
+def normalize_list(value):
+    """Convert strings and collections into normalized lists."""
+
+    if value is None:
+        return []
+
+    if isinstance(value, str):
+        value = value.replace("|", ",").replace(";", ",")
+
+        return list(dict.fromkeys(
+            normalize_text(item)
+            for item in value.split(",")
+            if normalize_text(item)
+        ))
+
+    if isinstance(value, (list, tuple, set)):
+        normalized = []
+
+        for item in value:
+            if item is not None:
+                normalized.extend(normalize_list(str(item)))
+
+        return list(dict.fromkeys(normalized))
+
+    return []
+
+
+def safe_number(value, default=0.0):
+    """Convert a value into a safe finite number."""
+
+    try:
+        number = float(value)
+
+        if not isfinite(number):
+            return default
+
+        return number
+
+    except (TypeError, ValueError):
+        return default
+
+
+def get_movie_list(movie, field):
+    """Safely retrieve and normalize a movie list field."""
+
+    return normalize_list(getattr(movie, field, None))
+
+
+def get_first_movie_value(movie, *fields):
+    """Return the first available non-None movie attribute."""
+
+    for field in fields:
+        value = getattr(movie, field, None)
+
+        if value is not None:
+            return value
+
+    return None
+
+
+def get_preferences(parsed_query):
+    """Extract user preferences safely."""
+
+    if not isinstance(parsed_query, dict):
+        return {}
+
+    return parsed_query
+
+
+def get_emotion_direction(preferences):
+    """Return a normalized emotion direction."""
+
+    direction = preferences.get("emotion_direction", "MATCH")
+
+    if not isinstance(direction, str):
+        return "MATCH"
+
+    direction = direction.strip().upper()
+
+    valid_directions = {
+        "MATCH",
+        "CHANGE",
+        "INTENSIFY",
+        "MAINTAIN",
+        "EXPLORE",
+        "ESCAPE",
+    }
+
+    return direction if direction in valid_directions else "MATCH"
+
+
+def get_desired_experiences(preferences):
+    """Get desired experiences with backward compatibility."""
+
+    desired = normalize_list(
+        preferences.get("desired_experiences")
+    )
+
+    if not desired:
+        desired = normalize_list(
+            preferences.get("desired_experience")
+        )
+
+    return desired
+
+
+def get_desired_emotions(preferences):
+    """Get desired emotions with backward compatibility."""
+
+    desired = normalize_list(
+        preferences.get("desired_emotions")
+    )
+
+    desired.extend(
+        normalize_list(preferences.get("target_emotion"))
+    )
+
+    return list(dict.fromkeys(desired))
+
+
+def get_current_emotions(preferences):
+    """Get current emotions with backward compatibility."""
+
+    current = normalize_list(
+        preferences.get("current_emotions")
+    )
+
+    if not current:
+        current = normalize_list(
+            preferences.get("current_emotion")
+        )
+
+    return current
+
+
+# =====================================================
+# 3. EXPERIENCE MATCHING
+# =====================================================
+
+EXPERIENCE_ALIASES = {
+    "playful": {
+        "playful", "funny", "humorous", "fun", "comedy"
+    },
+    "feel_good": {
+        "feel_good", "uplifting", "wholesome", "positive"
+    },
+    "comforting": {
+        "comforting", "comfort", "soothing", "healing"
+    },
+    "healing": {
+        "healing", "comforting", "peaceful"
+    },
+    "peaceful": {
+        "peaceful", "calming", "relaxing"
+    },
+    "calming": {
+        "calming", "peaceful", "relaxing"
+    },
+    "heartbreaking": {
+        "heartbreaking", "heart_break", "tragic"
+    },
+    "romantic": {
+        "romantic", "romance", "love_story"
+    },
+    "motivational": {
+        "motivational", "inspiring", "inspirational"
+    },
+}
+
+
+def calculate_experience_score(movie, preferences):
+    """Score how closely experiences match the user's request."""
+
+    desired = get_desired_experiences(preferences)
+
+    if not desired:
+        return 0.5
+
+    actual = set(
+        get_movie_list(movie, "emotional_experiences")
+    )
+
+    if not actual:
+        return 0.5
+
+    matches = 0
+
+    for experience in desired:
+        accepted = EXPERIENCE_ALIASES.get(
+            experience,
+            {experience},
+        )
+
+        if accepted.intersection(actual):
+            matches += 1
+
+    return min(matches / len(desired), 1.0)
+
+
+# =====================================================
+# 4. EMOTION SCORE
+# =====================================================
+
+EMOTION_ALIASES = {
+    "happy": {"happy", "happiness", "joy", "joyful"},
+    "happiness": {"happiness", "happy", "joy", "joyful"},
+    "sad": {"sad", "sadness", "sorrow"},
+    "sadness": {"sadness", "sad", "sorrow"},
+    "love": {"love", "romance", "romantic"},
+    "romance": {"romance", "love", "romantic"},
+    "peace": {"peace", "peaceful", "calm"},
+    "peaceful": {"peaceful", "peace", "calm"},
+    "fear": {"fear", "fearful", "scared"},
+    "excitement": {"excitement", "excited", "thrilling"},
+}
+
+
+def calculate_emotion_score(movie, preferences):
+    """
+    Score emotional relevance.
+
+    Desired emotions receive priority over current emotions.
+    """
+
+    desired_emotions = get_desired_emotions(preferences)
+    current_emotions = get_current_emotions(preferences)
+
+    if not desired_emotions and not current_emotions:
+        return 0.5
+
+    actual_emotions = set(
+        get_movie_list(movie, "primary_emotions")
+        + get_movie_list(movie, "secondary_emotions")
+    )
+
+    if not actual_emotions:
+        return 0.5
+
+    def calculate_match_score(requested):
+        if not requested:
+            return 0.5
+
+        matches = 0
+
+        for emotion in requested:
+            accepted = EMOTION_ALIASES.get(
+                emotion,
+                {emotion},
+            )
+
+            if accepted.intersection(actual_emotions):
+                matches += 1
+
+        return matches / len(requested)
+
+    desired_score = calculate_match_score(desired_emotions)
+    current_score = calculate_match_score(current_emotions)
+
+    direction = get_emotion_direction(preferences)
+
+    if direction in {"CHANGE", "ESCAPE"}:
+
+        if current_emotions:
+            return (
+                desired_score * 0.90
+                + (1.0 - current_score) * 0.10
+            )
+
+        return desired_score
+
+    if direction == "INTENSIFY":
+
+        if desired_emotions and current_emotions:
+            return (
+                desired_score * 0.50
+                + current_score * 0.50
+            )
+
+        return (
+            desired_score
+            if desired_emotions
+            else current_score
+        )
+
+    if direction == "MAINTAIN":
+
+        if desired_emotions and current_emotions:
+            return (
+                desired_score * 0.75
+                + current_score * 0.25
+            )
+
+        return (
+            desired_score
+            if desired_emotions
+            else current_score
+        )
+
+    if direction == "EXPLORE":
+
+        if desired_emotions and current_emotions:
+            return (
+                desired_score * 0.85
+                + current_score * 0.15
+            )
+
+        return (
+            desired_score
+            if desired_emotions
+            else current_score
+        )
+
+    if desired_emotions and current_emotions:
+        return (
+            desired_score * 0.75
+            + current_score * 0.25
+        )
+
+    return (
+        desired_score
+        if desired_emotions
+        else current_score
+    )
+
+
+# =====================================================
+# 5. SIMILARITY SCORE
+# =====================================================
+def calculate_similarity_score(movie):
+    """
+    Prefer the hybrid ML score.
+    Fall back to pgvector cosine similarity when unavailable.
+    """
+
+    hybrid_score = getattr(movie, "hybrid_score", None)
+
+    if hybrid_score is not None:
+        hybrid_score = safe_number(
+            hybrid_score,
+            default=None,
+        )
+
+        if hybrid_score is not None:
+            return max(0.0, min(1.0, hybrid_score))
+
+    distance = getattr(
+        movie,
+        "similarity_distance",
+        None,
+    )
+
+    if distance is None:
+        return 0.5
+
+    distance = safe_number(distance, default=1.0)
+
+    return max(0.0, min(1.0, 1.0 - distance))
+
+
+# =====================================================
+# 6. GENRE SCORE
+# =====================================================
+
+GENRE_ALIASES = {
+    "sci_fi": {"sci_fi", "science_fiction"},
+    "science_fiction": {"sci_fi", "science_fiction"},
+    "rom_com": {"rom_com", "romantic_comedy"},
+    "romantic_comedy": {"rom_com", "romantic_comedy"},
+}
+
+
+def calculate_genre_score(movie, preferences):
+    """Calculate genre preference matching."""
+
+    desired = normalize_list(
+        preferences.get("genres")
+    )
+
+    if not desired:
+        return 0.5
+
+    actual = set(get_movie_list(movie, "genres"))
+
+    if not actual:
+        return 0.5
+
+    matches = 0
+
+    for genre in desired:
+        accepted = GENRE_ALIASES.get(
+            genre,
+            {genre},
+        )
+
+        if accepted.intersection(actual):
+            matches += 1
+
+    return min(matches / len(desired), 1.0)
+
+
+# =====================================================
+# 7. INTENSITY SCORE
+# =====================================================
+
+def calculate_intensity_score(movie, preferences):
+    """Compare requested intensity with movie intensity."""
+
+    requested = preferences.get("intensity")
+
+    if requested is None:
+        return 0.5
+
+    requested = safe_number(requested, default=-1)
+
+    if not 1 <= requested <= 5:
+        return 0.5
+
+    actual = safe_number(
+        get_first_movie_value(
+            movie,
+            "intensity",
+            "emotional_intensity",
+        ),
+        default=-1,
+    )
+
+    if not 1 <= actual <= 5:
+        return 0.5
+
+    return max(
+        0.0,
+        1.0 - (abs(requested - actual) / 4.0),
+    )
+
+
+# =====================================================
+# 8. RATING SCORE
+# =====================================================
+
+def calculate_rating_score(movie):
+    """
+    Calculate a Bayesian-adjusted rating.
+
+    Movies with very few votes are pulled towards a prior rating
+    so that one-vote 10/10 movies do not dominate recommendations.
+    """
+
+    rating = safe_number(
+        getattr(movie, "rating", None),
+        default=-1,
+    )
+
+    if not 0 <= rating <= 10:
+        return 0.5
+
+    vote_count = safe_number(
+        get_first_movie_value(
+            movie,
+            "vote_count",
+            "votes",
+        ),
+        default=0,
+    )
+
+    vote_count = max(0, vote_count)
+
+    adjusted_rating = (
+        (vote_count / (vote_count + RATING_PRIOR_VOTES))
+        * rating
+        + (
+            RATING_PRIOR_VOTES
+            / (vote_count + RATING_PRIOR_VOTES)
+        )
+        * RATING_PRIOR
+    )
+
+    return max(
+        0.0,
+        min(adjusted_rating / 10.0, 1.0),
+    )
+
+
+# =====================================================
+# 9. POPULARITY SCORE
+# =====================================================
+
+def calculate_popularity_score(movie):
+    """
+    Calculate normalized popularity using available metadata.
+
+    Popularity and vote count are combined when available.
+    """
+
+    popularity = safe_number(
+        getattr(movie, "popularity", None),
+        default=0,
+    )
+
+    vote_count = safe_number(
+        get_first_movie_value(
+            movie,
+            "vote_count",
+            "votes",
+        ),
+        default=0,
+    )
+
+    popularity_score = (
+        min(log1p(max(popularity, 0)) / 10.0, 1.0)
+        if popularity > 0
+        else 0.0
+    )
+
+    vote_score = (
+        min(log1p(max(vote_count, 0)) / 10.0, 1.0)
+        if vote_count > 0
+        else 0.0
+    )
+
+    if popularity > 0 and vote_count > 0:
+        return (
+            popularity_score * 0.50
+            + vote_score * 0.50
+        )
+
+    if popularity > 0:
+        return popularity_score
+
+    return vote_score
+
+
+# =====================================================
+# 10. ENDING SCORE
+# =====================================================
+
+def calculate_ending_score(movie, preferences):
+    """Check whether the ending matches user preference."""
+
+    desired = preferences.get("ending_preference")
+
+    if not desired or normalize_text(desired) == "any":
+        return 0.5
+
+    desired = normalize_text(desired)
+
+    actual = normalize_text(
+        getattr(movie, "ending_type", None)
+    )
+
+    aliases = {
+        "happy": {"happy", "happy_ending", "hopeful"},
+        "sad": {"sad", "sad_ending", "tragic"},
+        "tragic": {"sad", "sad_ending", "tragic"},
+        "bittersweet": {"bittersweet", "mixed"},
+        "open": {"open", "open_ending"},
+        "hopeful": {"hopeful", "hopeful_ending", "positive"},
+    }
+
+    accepted = aliases.get(desired, {desired})
+
+    if actual and actual != "unknown":
+        return 1.0 if actual in accepted else 0.0
+
+    is_happy_ending = getattr(
+        movie,
+        "is_happy_ending",
+        None,
+    )
+
+    if is_happy_ending is not None:
+
+        if desired in {"happy", "positive", "hopeful"}:
+            return 1.0 if is_happy_ending else 0.0
+
+        if desired in {"sad", "tragic", "unhappy"}:
+            return 0.0 if is_happy_ending else 1.0
+
+    return 0.5
+
+
+# =====================================================
+# 11. FINAL MOVIE SCORE
+# =====================================================
+
+def calculate_movie_score(movie, parsed_query=None):
+    """Calculate the final weighted recommendation score."""
+
+    preferences = get_preferences(parsed_query)
+
+    scores = {
+        "experience": calculate_experience_score(
+            movie, preferences
+        ),
+        "emotion": calculate_emotion_score(
+            movie, preferences
+        ),
+        "similarity": calculate_similarity_score(movie),
+        "genre": calculate_genre_score(
+            movie, preferences
+        ),
+        "ending": calculate_ending_score(
+            movie, preferences
+        ),
+        "intensity": calculate_intensity_score(
+            movie, preferences
+        ),
+        "rating": calculate_rating_score(movie),
+        "popularity": calculate_popularity_score(movie),
+    }
+
+    active_weights = dict(WEIGHTS)
+
+    # Only activate requested preference components.
+    if not get_desired_experiences(preferences):
+        active_weights.pop("experience", None)
+
+    if not (
+        get_desired_emotions(preferences)
+        or get_current_emotions(preferences)
+    ):
+        active_weights.pop("emotion", None)
+
+    if not normalize_list(preferences.get("genres")):
+        active_weights.pop("genre", None)
+
+    ending_preference = preferences.get(
+        "ending_preference",
+        "any",
+    )
+
+    if (
+        not ending_preference
+        or normalize_text(ending_preference) == "any"
+    ):
+        active_weights.pop("ending", None)
+
+    if preferences.get("intensity") is None:
+        active_weights.pop("intensity", None)
+
+    # Missing emotional metadata is neutral.
+    # Remove unavailable emotional components from this movie's
+    # weighted calculation instead of treating them as matches.
+
+    if not get_movie_list(movie, "emotional_experiences"):
+        active_weights.pop("experience", None)
+
+    if not (
+        get_movie_list(movie, "primary_emotions")
+        or get_movie_list(movie, "secondary_emotions")
+    ):
+        active_weights.pop("emotion", None)
+
+    total_weight = sum(active_weights.values())
+
+    if total_weight <= 0:
+        final_score = 0.0
+
+    else:
+        final_score = sum(
+            scores[key] * weight
+            for key, weight in active_weights.items()
+        ) / total_weight
+
+    return {
+        "final_score": round(final_score, 4),
+        "component_scores": {
+            key: round(value, 4)
+            for key, value in scores.items()
+        },
+    }
+
+
+# =====================================================
+# 12. RANK MOVIES
+# =====================================================
+
+
+def _diversity_tokens(value):
+    """Create a normalized token set from movie text or metadata."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, (list, tuple, set)):
+        value = " ".join(str(item) for item in value)
+    if not isinstance(value, str):
+        return set()
+
+    return {
+        token.strip(".,!?;:()[]{}\"'")
+        for token in value.lower().split()
+        if len(token.strip(".,!?;:()[]{}\"'")) >= 3
+    }
+
+
+def _diversity_similarity(first, second):
+    """Estimate content similarity using plot, genres and keywords."""
+    components = []
+
+    for fields, weight in (
+        (("overview", "storyline"), 0.65),
+        (("genres",), 0.20),
+        (("keywords",), 0.15),
+    ):
+        first_value = next(
+            (getattr(first, field, None) for field in fields
+             if getattr(first, field, None)),
+            None,
+        )
+        second_value = next(
+            (getattr(second, field, None) for field in fields
+             if getattr(second, field, None)),
+            None,
+        )
+
+        first_tokens = _diversity_tokens(first_value)
+        second_tokens = _diversity_tokens(second_value)
+
+        if first_tokens and second_tokens:
+            union = first_tokens | second_tokens
+            similarity = len(first_tokens & second_tokens) / len(union)
+            components.append((similarity, weight))
+
+    if not components:
+        return 0.0
+
+    total_weight = sum(weight for _, weight in components)
+    return sum(score * weight for score, weight in components) / total_weight
+
+
+def diversify_ranked_movies(ranked_movies, top_k, diversity_weight=0.20):
+    """
+    Greedily balance relevance and content diversity.
+
+    Higher relevance remains the priority; similarity to already
+    selected movies creates a modest penalty.
+    """
+    if not ranked_movies:
+        return []
+
+    remaining = list(ranked_movies)
+    selected = []
+
+    while remaining and len(selected) < top_k:
+        best_index = 0
+        best_score = float("-inf")
+
+        for index, candidate in enumerate(remaining):
+            relevance = safe_number(candidate.get("score"), 0.0)
+
+            redundancy = max(
+                (
+                    _diversity_similarity(
+                        candidate["movie"],
+                        chosen["movie"],
+                    )
+                    for chosen in selected
+                ),
+                default=0.0,
+            )
+
+            adjusted_score = (
+                relevance - diversity_weight * redundancy
+            )
+
+            if adjusted_score > best_score:
+                best_score = adjusted_score
+                best_index = index
+
+        selected.append(remaining.pop(best_index))
+
+    return selected
+
+
+def rank_movies(
+    movies,
+    parsed_query=None,
+    top_k=DEFAULT_TOP_K,
+):
+    """Rank movies from highest to lowest relevance."""
+
+    if not movies:
+        return []
+
+    if not isinstance(top_k, int) or top_k <= 0:
+        raise ValueError(
+            "top_k must be a positive integer."
+        )
+
+    ranked_movies = []
+
+    for movie in movies:
+
+        result = calculate_movie_score(
+            movie,
+            parsed_query,
+        )
+
+        ranked_movies.append({
+            "movie": movie,
+            "score": result["final_score"],
+            "component_scores": result["component_scores"],
+        })
+
+    ranked_movies.sort(
+        key=lambda item: item["score"],
+        reverse=True,
+    )
+
+    logger.info(
+        "Ranked %s movies; returning top %s.",
+        len(ranked_movies),
+        min(top_k, len(ranked_movies)),
+    )
+
+    return diversify_ranked_movies(
+        ranked_movies,
+        top_k=top_k,
+        diversity_weight=0.20,
+    )
+
+
+# =====================================================
+# 13. RANKING SUMMARY
+# =====================================================
+
+def get_ranking_summary(ranked_movies):
+    """Create a readable ranking summary."""
+
+    return [
+        {
+            "title": getattr(
+                item["movie"],
+                "title",
+                "Unknown",
+            ),
+            "score": item["score"],
+            "component_scores": item["component_scores"],
+        }
+        for item in ranked_movies
+    ]

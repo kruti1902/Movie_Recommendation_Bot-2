@@ -1,4 +1,3 @@
-
 from typing import Any, Dict, List, Optional
 
 from app.emotion.emotion_taxonomy import (
@@ -22,6 +21,7 @@ def get_default_classification() -> Dict[str, Any]:
         "request_type": "general",
         "intent": "general_conversation",
         "current_emotion": None,
+        "current_emotions": [],
         "desired_emotions": [],
         "desired_experiences": [],
         "target_emotion": None,
@@ -61,6 +61,7 @@ def classify_request_type(
     desired_emotions: List[str],
     desired_experiences: List[str],
     current_emotion: Optional[str] = None,
+    current_emotions: Optional[List[str]] = None,
 ) -> str:
     """
     Identify the main type of user request.
@@ -68,19 +69,15 @@ def classify_request_type(
     This separates movie searches from emotional requests.
     """
 
-    if intent in ("movie_search", "movie_details"):
+    # Keep general database searches separate from title lookups.
+    if intent == "movie_search":
+        return "movie_search"
+
+    if intent == "movie_details":
         return "movie_title_search"
 
     if intent == "movie_comparison":
         return "movie_comparison"
-
-    if intent == "general_conversation":
-        return "general"
-
-    if movie_title_query and not (
-        desired_emotions or desired_experiences
-    ):
-        return "movie_title_search"
 
     if intent == "mixed_emotion_recommendation":
         return "mixed_emotion"
@@ -97,12 +94,19 @@ def classify_request_type(
     if intent == "genre_based_recommendation":
         return "genre_based"
 
+    # A title query is a movie lookup when the user has not
+    # also expressed emotional recommendation preferences.
+    if movie_title_query and not (
+        desired_emotions or desired_experiences
+    ):
+        return "movie_title_search"
+
     if desired_emotions or desired_experiences:
         return "emotion_based"
 
-    # Current emotion alone does not mean the user
-    # has requested a movie recommendation.
-    if intent == "general_conversation" and current_emotion:
+    # Current emotion alone does not mean the user has
+    # requested a movie recommendation.
+    if intent == "general_conversation":
         return "general"
 
     return "general"
@@ -125,26 +129,11 @@ def determine_recommendation_strategy(
     It uses the information extracted from the user message.
     """
 
-    if direction == "CHANGE":
-        return "change_current_mood"
-
-    if direction == "MATCH":
-        return "match_desired_emotion"
-
-    if direction == "INTENSIFY":
-        return "intensify_current_emotion"
-
-    if direction == "MAINTAIN":
-        return "maintain_current_mood"
-
-    if direction == "EXPLORE":
-        return "explore_emotional_experience"
-
-    if direction == "ESCAPE":
-        return "provide_escapist_entertainment"
-
+    # Preserve explicit movie operations. An old conversation
+    # emotion direction must not turn a title search into a
+    # mood-transformation recommendation.
     if intent == "movie_search":
-        return "search_movie_title"
+        return "search_movies"
 
     if intent == "movie_details":
         return "show_movie_details"
@@ -157,6 +146,31 @@ def determine_recommendation_strategy(
 
     if intent == "story_based_recommendation":
         return "match_story_preferences"
+
+    # Emotional direction is meaningful for recommendation
+    # strategy only when a desired emotional outcome exists.
+    has_desired_outcome = bool(
+        desired_emotions or desired_experiences
+    )
+
+    if has_desired_outcome:
+        if direction == "CHANGE":
+            return "change_current_mood"
+
+        if direction == "MATCH":
+            return "match_desired_emotion"
+
+        if direction == "INTENSIFY":
+            return "intensify_current_emotion"
+
+        if direction == "MAINTAIN":
+            return "maintain_current_mood"
+
+        if direction == "EXPLORE":
+            return "explore_emotional_experience"
+
+        if direction == "ESCAPE":
+            return "provide_escapist_entertainment"
 
     if desired_experiences:
         return "match_desired_experience"
@@ -200,10 +214,36 @@ def classify_emotion_request(
     if intent not in USER_INTENTS:
         intent = "general_conversation"
 
+    # Support multiple simultaneous current emotions while
+    # retaining current_emotion for backward compatibility.
+    current_emotions = extracted_data.get(
+        "current_emotions",
+        [],
+    )
+
+    if not isinstance(current_emotions, list):
+        current_emotions = []
+
+    current_emotions = [
+        emotion.strip().lower()
+        for emotion in current_emotions
+        if isinstance(emotion, str)
+        and emotion.strip().lower() in PRIMARY_EMOTIONS
+    ]
+
     current_emotion = extracted_data.get("current_emotion")
 
     if current_emotion not in PRIMARY_EMOTIONS:
         current_emotion = None
+
+    # Older extraction results may contain only current_emotion.
+    if not current_emotions and current_emotion:
+        current_emotions = [current_emotion]
+
+    # Keep the singular field aligned with the primary emotion
+    # in the multi-emotion list.
+    if current_emotions:
+        current_emotion = current_emotions[0]
 
     desired_emotions = extracted_data.get(
         "desired_emotions",
@@ -214,10 +254,10 @@ def classify_emotion_request(
         desired_emotions = []
 
     desired_emotions = [
-        emotion
+        emotion.strip().lower()
         for emotion in desired_emotions
         if isinstance(emotion, str)
-        and emotion in PRIMARY_EMOTIONS
+        and emotion.strip().lower() in PRIMARY_EMOTIONS
     ]
 
     desired_experiences = extracted_data.get(
@@ -229,10 +269,10 @@ def classify_emotion_request(
         desired_experiences = []
 
     desired_experiences = [
-        experience
+        experience.strip().lower()
         for experience in desired_experiences
         if isinstance(experience, str)
-        and experience in EMOTIONAL_EXPERIENCES
+        and experience.strip().lower() in EMOTIONAL_EXPERIENCES
     ]
 
     target_emotion = extracted_data.get("target_emotion")
@@ -253,7 +293,10 @@ def classify_emotion_request(
     # --------------------------------------------------------
 
     needs_clarification = bool(
-        extracted_data.get("clarification_needed", False)
+        extracted_data.get(
+            "needs_clarification",
+            extracted_data.get("clarification_needed", False),
+        )
     )
 
     clarification_question = extracted_data.get(
@@ -272,6 +315,7 @@ def classify_emotion_request(
         desired_emotions=desired_emotions,
         desired_experiences=desired_experiences,
         current_emotion=current_emotion,
+        current_emotions=current_emotions,
     )
 
     # --------------------------------------------------------
@@ -294,6 +338,7 @@ def classify_emotion_request(
         "intent": intent,
 
         "current_emotion": current_emotion,
+        "current_emotions": current_emotions,
         "desired_emotions": desired_emotions,
         "desired_experiences": desired_experiences,
         "target_emotion": target_emotion,
@@ -316,7 +361,10 @@ def is_emotion_based_request(
     classification: Dict[str, Any],
 ) -> bool:
     """
-    Check whether the request contains emotional preferences.
+    Check whether the request contains desired emotional
+    preferences for a movie recommendation.
+
+    A user's current emotion alone is not a movie request.
     """
 
     if not isinstance(classification, dict):
@@ -325,7 +373,6 @@ def is_emotion_based_request(
     return bool(
         classification.get("desired_emotions")
         or classification.get("desired_experiences")
-        or classification.get("current_emotion")
     )
 
 

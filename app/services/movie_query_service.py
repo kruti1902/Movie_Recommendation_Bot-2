@@ -13,7 +13,7 @@ import logging
 import re
 from datetime import date, datetime
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, or_, case, and_
 
 from app.models import Movie
 
@@ -336,9 +336,16 @@ def search_movies(
     limit=20,
 ):
     """
-    Search movies by title, original title or descriptive text.
+    Search database movies with relevance-based ordering.
 
-    Searches actual database records.
+    Priority:
+    1. Exact title
+    2. Exact original title
+    3. Title starts with search text
+    4. Original title starts with search text
+    5. Title contains search text
+    6. Original title contains search text
+    7. Description/storyline matches
     """
 
     if db is None:
@@ -351,24 +358,59 @@ def search_movies(
 
     if search_text and search_text.strip():
 
-        search_term = f"%{search_text.strip()}%"
+        term = search_text.strip()
+        search_term = f"%{term}%"
+        starts_term = f"{term}%"
+
+        title_exact = func.lower(Movie.title) == term.lower()
+        original_exact = func.lower(Movie.original_title) == term.lower()
+
+        title_starts = Movie.title.ilike(starts_term)
+        original_starts = Movie.original_title.ilike(starts_term)
+
+        title_contains = Movie.title.ilike(search_term)
+        original_contains = Movie.original_title.ilike(search_term)
+
+        description_match = or_(
+            Movie.overview.ilike(search_term),
+            Movie.storyline.ilike(search_term),
+            Movie.tagline.ilike(search_term),
+        )
 
         query = query.filter(
             or_(
-                Movie.title.ilike(search_term),
-                Movie.original_title.ilike(search_term),
-                Movie.overview.ilike(search_term),
-                Movie.storyline.ilike(search_term),
-                Movie.tagline.ilike(search_term),
+                title_contains,
+                original_contains,
+                description_match,
             )
         )
 
-    movies = (
-        query
-        .order_by(Movie.title.asc())
-        .limit(limit)
-        .all()
-    )
+        relevance = case(
+            (title_exact, 0),
+            (original_exact, 1),
+            (title_starts, 2),
+            (original_starts, 3),
+            (title_contains, 4),
+            (original_contains, 5),
+            else_=6,
+        )
+
+        query = query.order_by(
+            relevance.asc(),
+            Movie.rating.desc().nullslast(),
+            Movie.vote_count.desc().nullslast(),
+            Movie.popularity.desc().nullslast(),
+            Movie.title.asc(),
+        )
+
+    else:
+        query = query.order_by(
+            Movie.rating.desc().nullslast(),
+            Movie.vote_count.desc().nullslast(),
+            Movie.title.asc(),
+        )
+
+    movies = query.limit(limit).all()
 
     logger.info(
         "Movie search completed. Search: %s, Results: %s",
@@ -511,6 +553,46 @@ def apply_list_filters(movies, filters):
 # ============================================================
 # 6. DATABASE MOVIE FILTERING
 # ============================================================
+
+def _build_keyset_condition(
+    sort_column,
+    sort_order,
+    last_value,
+    last_id,
+):
+    """
+    Build a keyset cursor condition matching:
+        sort_column ASC/DESC NULLS LAST, id ASC
+    """
+
+    next_id = Movie.id > last_id
+
+    # Once the cursor reaches NULL values, only later NULL
+    # records with a greater ID can follow it.
+    if last_value is None:
+        return and_(
+            sort_column.is_(None),
+            next_id,
+        )
+
+    same_value_later_id = and_(
+        sort_column == last_value,
+        next_id,
+    )
+
+    if sort_order == "desc":
+        return or_(
+            sort_column < last_value,
+            sort_column.is_(None),
+            same_value_later_id,
+        )
+
+    return or_(
+        sort_column > last_value,
+        sort_column.is_(None),
+        same_value_later_id,
+    )
+
 
 def query_movies(
     db,
@@ -748,27 +830,71 @@ def query_movies(
 
     if sort_order == "desc":
         query = query.order_by(
-            sort_column.desc().nullslast()
+            sort_column.desc().nullslast(),
+            Movie.id.asc(),
         )
     else:
         query = query.order_by(
-            sort_column.asc().nullslast()
+            sort_column.asc().nullslast(),
+            Movie.id.asc(),
         )
 
-    # Fetch more than the requested limit so that
-    # JSON/list-field filtering can be applied accurately.
-    candidate_limit = min(max(limit * 10, 500), 6064)
-
-    candidates = query.limit(candidate_limit).all()
-
     # --------------------------------------------------------
-    # JSON / LIST FILTERS
+    # KEYSET-PAGINATED FULL-CORPUS RETRIEVAL
     # --------------------------------------------------------
 
-    filtered_movies = apply_list_filters(
-        candidates,
-        filters,
-    )
+    # Continue from the last sort value and ID instead of
+    # repeatedly skipping previously scanned database rows.
+    batch_size = max(100, min(limit * 10, 500))
+    total_candidates_scanned = 0
+    filtered_movies = []
+
+    last_value = None
+    last_id = None
+    has_cursor = False
+
+    while len(filtered_movies) < limit:
+
+        batch_query = query
+
+        if has_cursor:
+            cursor_condition = _build_keyset_condition(
+                sort_column=sort_column,
+                sort_order=sort_order,
+                last_value=last_value,
+                last_id=last_id,
+            )
+
+            batch_query = batch_query.filter(cursor_condition)
+
+        batch = (
+            batch_query
+            .limit(batch_size)
+            .all()
+        )
+
+        if not batch:
+            break
+
+        total_candidates_scanned += len(batch)
+
+        # Save the final record's position before filtering.
+        # This ensures no database records are skipped when
+        # some records fail the Python metadata filters.
+        last_movie = batch[-1]
+        last_value = getattr(last_movie, sort_by)
+        last_id = last_movie.id
+        has_cursor = True
+
+        batch_matches = apply_list_filters(
+            batch,
+            filters,
+        )
+
+        filtered_movies.extend(batch_matches)
+
+        if len(batch) < batch_size:
+            break
 
     # --------------------------------------------------------
     # RETURN RESULTS
@@ -777,14 +903,14 @@ def query_movies(
     filtered_movies = filtered_movies[:limit]
 
     logger.info(
-        "Database movie query completed. Candidates: %s, Results: %s",
-        len(candidates),
+        "Database movie query completed. Candidates scanned: %s, Results: %s",
+        total_candidates_scanned,
         len(filtered_movies),
     )
 
     return {
         "success": True,
-        "total_candidates": len(candidates),
+        "total_candidates": total_candidates_scanned,
         "total_results": len(filtered_movies),
         "filters_applied": {
             key: value

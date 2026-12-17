@@ -8,3 +8,67 @@ __pycache__/
 .streamlit/secrets.toml
 
 *.dump
+
+# Large local datasets
+datasets/
+
+# Local backups and database exports
+backups/
+*.dump
+*.tar.gz
+
+# Local audit files
+feel_flix_audit_source.txt
+
+# Runtime checkpoints
+app/ingestion/*checkpoint.json
+
+# Python environments and caches
+.venv/
+.venv_old/
+__pycache__/
+.pytest_cache/
+
+# Secrets
+.env
+.streamlit/secrets.toml
+.venv311/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+.venv/
+.venv311/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# IDE and OS
+.DS_Store
+.idea/
+.vscode/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Datasets, databases and generated models
+datasets/raw/
+datasets/processed/
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.pkl
+*.joblib
+*.pt
+*.pth
+*.bin

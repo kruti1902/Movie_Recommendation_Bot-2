@@ -1,4 +1,3 @@
-
 from typing import Any, Dict, List, Optional
 
 
@@ -64,6 +63,28 @@ MOOD_STRATEGIES = {
 }
 
 
+# These requests must keep their own movie-search behavior.
+# A mood strategy must not replace a title lookup, comparison,
+# or ordinary genre/story-based search.
+NON_EMOTIONAL_REQUEST_TYPES = {
+    "movie_title_search",
+    "movie_search",
+    "movie_details",
+    "movie_comparison",
+    "genre_based_recommendation",
+    "story_based_recommendation",
+    "general",
+}
+
+NON_EMOTIONAL_INTENTS = {
+    "movie_search",
+    "movie_details",
+    "movie_comparison",
+    "genre_based_recommendation",
+    "story_based_recommendation",
+}
+
+
 # ============================================================
 # 2. DEFAULT STRATEGY
 # ============================================================
@@ -81,6 +102,7 @@ def get_default_strategy() -> Dict[str, Any]:
             "preferences and movie requirements."
         ),
         "current_emotion": None,
+        "current_emotions": [],
         "target_emotion": None,
         "desired_emotions": [],
         "desired_experiences": [],
@@ -95,20 +117,31 @@ def get_default_strategy() -> Dict[str, Any]:
 
 def clean_list(value: Any) -> List[str]:
     """
-    Ensure that a value is returned as a list of strings.
+    Ensure that a value is returned as a list of unique strings.
+    Supports both a single string and a list of strings.
     """
 
     if isinstance(value, str):
-        return [value]
-
-    if not isinstance(value, list):
+        values = [value]
+    elif isinstance(value, list):
+        values = value
+    else:
         return []
 
-    return [
-        item.strip()
-        for item in value
-        if isinstance(item, str) and item.strip()
-    ]
+    cleaned = []
+    seen = set()
+
+    for item in values:
+        if not isinstance(item, str):
+            continue
+
+        item = item.strip().lower()
+
+        if item and item not in seen:
+            cleaned.append(item)
+            seen.add(item)
+
+    return cleaned
 
 
 # ============================================================
@@ -146,9 +179,11 @@ def build_mood_strategy(
     Build the recommendation strategy from classifier output.
 
     Important:
-    Current emotion and desired experience are kept separate.
-    This function never assumes that a user's current emotion
-    is the emotion they want from a movie.
+    - Current emotion(s) and desired experience are kept separate.
+    - Multiple current emotions are supported.
+    - Current emotions are never treated as desired movie emotions.
+    - Explicit title, details, comparison, genre and story requests
+      are not overridden by an emotional strategy.
     """
 
     if not isinstance(classification, dict):
@@ -167,9 +202,31 @@ def build_mood_strategy(
     else:
         direction = None
 
+    current_emotions = clean_list(
+        classification.get("current_emotions")
+    )
+
+    # Backward compatibility with older extraction/classifier output.
     current_emotion = classification.get("current_emotion")
 
+    if isinstance(current_emotion, str):
+        current_emotion = current_emotion.strip().lower() or None
+    else:
+        current_emotion = None
+
+    if not current_emotions and current_emotion:
+        current_emotions = [current_emotion]
+
+    # Keep the singular field populated for existing downstream code.
+    if not current_emotion and current_emotions:
+        current_emotion = current_emotions[0]
+
     target_emotion = classification.get("target_emotion")
+
+    if isinstance(target_emotion, str):
+        target_emotion = target_emotion.strip().lower() or None
+    else:
+        target_emotion = None
 
     desired_emotions = clean_list(
         classification.get("desired_emotions")
@@ -179,8 +236,76 @@ def build_mood_strategy(
         classification.get("desired_experiences")
     )
 
+    request_type = str(
+        classification.get("request_type") or ""
+    ).strip().lower()
+
+    intent = str(
+        classification.get("intent") or ""
+    ).strip().lower()
+
+    # --------------------------------------------------------
+    # Preserve explicit non-emotional movie requests
+    # --------------------------------------------------------
+
+    has_emotional_targets = bool(
+        current_emotions
+        or current_emotion
+        or desired_emotions
+        or desired_experiences
+        or target_emotion
+    )
+
+    explicit_lookup_request = (
+        request_type in {
+            "movie_title_search",
+            "movie_search",
+            "movie_details",
+            "movie_comparison",
+        }
+        or intent in {
+            "movie_search",
+            "movie_details",
+            "movie_comparison",
+        }
+    )
+
+    non_emotional_browse_request = (
+        request_type in {
+            "genre_based_recommendation",
+            "story_based_recommendation",
+            "general",
+        }
+        or intent in {
+            "genre_based_recommendation",
+            "story_based_recommendation",
+        }
+    )
+
+    if (
+        explicit_lookup_request
+        or (
+            non_emotional_browse_request
+            and not has_emotional_targets
+        )
+    ):
+        result = get_default_strategy()
+
+        result.update({
+            "current_emotion": current_emotion,
+            "current_emotions": current_emotions,
+            "target_emotion": target_emotion,
+            "desired_emotions": desired_emotions,
+            "desired_experiences": desired_experiences,
+        })
+
+        return result
+
     needs_clarification = bool(
-        classification.get("needs_clarification", False)
+        classification.get(
+            "needs_clarification",
+            classification.get("clarification_needed", False),
+        )
     )
 
     clarification_question = classification.get(
@@ -198,6 +323,7 @@ def build_mood_strategy(
             "needs_clarification": True,
             "clarification_question": clarification_question,
             "current_emotion": current_emotion,
+            "current_emotions": current_emotions,
             "target_emotion": target_emotion,
             "desired_emotions": desired_emotions,
             "desired_experiences": desired_experiences,
@@ -206,20 +332,26 @@ def build_mood_strategy(
         return result
 
     # --------------------------------------------------------
-    # Handle missing emotional direction
+    # Infer a safe strategy when direction is missing
     # --------------------------------------------------------
 
     if direction not in MOOD_STRATEGIES:
-        result = get_default_strategy()
+        if desired_emotions:
+            direction = "MATCH"
+        elif desired_experiences:
+            direction = "EXPLORE"
+        else:
+            result = get_default_strategy()
 
-        result.update({
-            "current_emotion": current_emotion,
-            "target_emotion": target_emotion,
-            "desired_emotions": desired_emotions,
-            "desired_experiences": desired_experiences,
-        })
+            result.update({
+                "current_emotion": current_emotion,
+                "current_emotions": current_emotions,
+                "target_emotion": target_emotion,
+                "desired_emotions": desired_emotions,
+                "desired_experiences": desired_experiences,
+            })
 
-        return result
+            return result
 
     strategy_data = MOOD_STRATEGIES[direction]
 
@@ -237,6 +369,7 @@ def build_mood_strategy(
             "strategy": strategy_data["name"],
             "description": strategy_data["description"],
             "current_emotion": current_emotion,
+            "current_emotions": current_emotions,
             "target_emotion": target_emotion,
             "desired_emotions": desired_emotions,
             "desired_experiences": desired_experiences,
@@ -256,6 +389,7 @@ def build_mood_strategy(
         "description": strategy_data["description"],
 
         "current_emotion": current_emotion,
+        "current_emotions": current_emotions,
         "target_emotion": target_emotion,
 
         "desired_emotions": desired_emotions,
@@ -285,10 +419,27 @@ def get_movie_experience_targets(
             "Mood strategy must be a dictionary."
         )
 
+    current_emotions = clean_list(
+        mood_strategy.get("current_emotions")
+    )
+
+    current_emotion = mood_strategy.get("current_emotion")
+
+    if isinstance(current_emotion, str):
+        current_emotion = current_emotion.strip().lower() or None
+    else:
+        current_emotion = None
+
+    if not current_emotions and current_emotion:
+        current_emotions = [current_emotion]
+
+    if not current_emotion and current_emotions:
+        current_emotion = current_emotions[0]
+
     return {
-        "current_emotion": mood_strategy.get(
-            "current_emotion"
-        ),
+        "current_emotion": current_emotion,
+
+        "current_emotions": current_emotions,
 
         "target_emotion": mood_strategy.get(
             "target_emotion"

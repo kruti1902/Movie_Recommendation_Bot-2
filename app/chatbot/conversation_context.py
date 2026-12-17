@@ -2,9 +2,16 @@
 """
 FeelFlix - Conversation Context Manager
 
-Stores the user's conversation preferences across multiple messages.
-Keeps current emotions separate from desired movie emotions and experiences.
-Supports multiple simultaneous current and desired emotions.
+Maintains conversation preferences while preventing unrelated old filters
+from contaminating new movie searches.
+
+Features:
+- Separates current emotions from desired movie experiences.
+- Preserves relevant preferences for follow-up queries.
+- Resets search-specific preferences for independent new requests.
+- Supports corrections and preference replacements.
+- Supports multiple emotions and experiences.
+- Maintains conversation history and clarification state.
 """
 
 from copy import deepcopy
@@ -12,17 +19,21 @@ from datetime import datetime
 import re
 
 
-PREFERENCE_FIELDS = [
-    "current_emotion",
-    "current_emotions",
-    "desired_emotions",
-    "desired_experiences",
-    "target_emotion",
-    "emotion_direction",
-    "intensity",
+# ============================================================
+# 1. FIELD CONFIGURATION
+# ============================================================
+
+LIST_PREFERENCE_FIELDS = {
     "genres",
-    "language",
     "story_preferences",
+    "themes",
+    "keywords",
+    "streaming_providers",
+    "avoid",
+}
+
+SCALAR_PREFERENCE_FIELDS = {
+    "language",
     "ending_preference",
     "duration_preference",
     "release_year",
@@ -33,14 +44,99 @@ PREFERENCE_FIELDS = [
     "min_runtime",
     "max_runtime",
     "content_rating",
-    "themes",
-    "keywords",
-    "streaming_providers",
     "is_happy_ending",
-    "avoid",
+    "intensity",
     "movie_title_query",
+}
+
+ALL_PREFERENCE_FIELDS = (
+    LIST_PREFERENCE_FIELDS | SCALAR_PREFERENCE_FIELDS
+)
+
+# Search preferences are cleared for an independent new request.
+# They are preserved for relevant follow-ups.
+REQUEST_SCOPED_FIELDS = ALL_PREFERENCE_FIELDS
+
+# These phrases generally indicate that the user is continuing
+# or refining the previous request rather than starting a new one.
+FOLLOW_UP_PATTERNS = [
+    r"\bshow me more\b",
+    r"\bmore movies\b",
+    r"\bmore like these\b",
+    r"\bmore like that\b",
+    r"\bsimilar movies\b",
+    r"\bsomething similar\b",
+    r"\banother one\b",
+    r"\banother movie\b",
+    r"\bnext one\b",
+    r"\bfirst one\b",
+    r"\bsecond one\b",
+    r"\bthird one\b",
+    r"\blast one\b",
+    r"\bthat movie\b",
+    r"\bthis movie\b",
+    r"\btell me more\b",
+    r"\bwhy this movie\b",
+    r"\bwhat about\b",
+    r"\bhow about\b",
+    r"\bonly\b",
+    r"\bwithout\b",
+    r"\bexcept\b",
+    r"\binstead\b",
+    r"\brather\b",
+    r"\bchange that\b",
+    r"\bchange it\b",
+    r"\bmake it\b",
+    r"\bactually\b",
+    r"\bi meant\b",
+    r"\bno,?\s+i want\b",
+    r"\bforget that\b",
+    r"\bnot that\b",
+    r"\bki jagah\b",
+    r"\buski jagah\b",
+    r"\biske bajay\b",
+    r"\bchange karo\b",
+    r"\bdikhao\b",
+    r"\baur batao\b",
+    r"\baur movies\b",
+    r"\baur dikhao\b",
+    r"\bsame type\b",
+    r"\bsame genre\b",
+    r"\bsame language\b",
+    r"\bmore\b",
 ]
 
+# Strong indicators that a message is an independent new request.
+NEW_REQUEST_PATTERNS = [
+    r"\brecommend\b",
+    r"\bsuggest\b",
+    r"\bshow me\b",
+    r"\bfind me\b",
+    r"\bfind movies\b",
+    r"\bfind films\b",
+    r"\bsearch movies\b",
+    r"\bsearch for movies\b",
+    r"\bshow movies\b",
+    r"\bmovies about\b",
+    r"\bfilms about\b",
+    r"\bmovie about\b",
+    r"\bmovies related to\b",
+    r"\bfilms related to\b",
+    r"\bi want to watch\b",
+    r"\bi want movies\b",
+    r"\bmovies that\b",
+    r"\bmovies which\b",
+    r"\bmovie recommendations\b",
+    r"\bgive me movies\b",
+    r"\blooking for movies\b",
+    r"\bsearch for\b",
+    r"\bfilm recommendations\b",
+]
+
+
+# ============================================================
+# 2. DEFAULT CONVERSATION CONTEXT
+# ============================================================
 
 def create_conversation_context():
     """Create a fresh conversation context."""
@@ -51,12 +147,14 @@ def create_conversation_context():
         "current_mood": None,
         "current_emotion": None,
         "current_emotions": [],
+
         "desired_emotions": [],
         "desired_experiences": [],
-        # Legacy field retained for compatibility.
         "desired_experience": [],
+
         "target_mood": None,
         "emotion_direction": None,
+
         "preferences": {
             "genres": [],
             "language": None,
@@ -79,21 +177,142 @@ def create_conversation_context():
             "intensity": None,
             "movie_title_query": None,
         },
+
         "pending_clarification": None,
         "last_assistant_question": None,
+
+        "last_recommendation_ids": [],
+        "last_recommendation_titles": [],
+        "shown_movie_ids": [],
+        "shown_movie_titles": [],
+
+        "last_user_message": None,
+        "last_query_type": None,
+
         "conversation_history": [],
+
         "created_at": now,
         "updated_at": now,
     }
 
 
+# ============================================================
+# 3. VALUE HELPERS
+# ============================================================
+
+def _has_value(value):
+    """Check whether a value contains useful information."""
+
+    if value is None:
+        return False
+
+    if isinstance(value, str):
+        return bool(value.strip())
+
+    if isinstance(value, (list, tuple, set, dict)):
+        return bool(value)
+
+    return True
+
+
+def _to_list(value):
+    """Normalize strings and collections into lists."""
+
+    if not _has_value(value):
+        return []
+
+    if isinstance(value, str):
+        values = re.split(r"[,|]", value)
+
+        return [
+            item.strip()
+            for item in values
+            if item.strip()
+        ]
+
+    if isinstance(value, (list, tuple, set)):
+        return [
+            item
+            for item in value
+            if _has_value(item)
+        ]
+
+    return [value]
+
+
+def _normalize_for_comparison(value):
+    """Create a comparison-friendly representation."""
+
+    if isinstance(value, str):
+        return value.strip().casefold()
+
+    return str(value).strip().casefold()
+
+
+def _unique_list(values):
+    """Remove duplicate values while preserving order."""
+
+    result = []
+    seen = set()
+
+    for value in _to_list(values):
+        key = _normalize_for_comparison(value)
+
+        if key not in seen:
+            seen.add(key)
+            result.append(value)
+
+    return result
+
+
+def _merge_list(old_value, new_value):
+    """Merge lists without case-insensitive duplicates."""
+
+    return _unique_list(
+        _to_list(old_value) + _to_list(new_value)
+    )
+
+
+def _clear_request_preferences(preferences):
+    """Clear all request-specific search preferences."""
+
+    for field in REQUEST_SCOPED_FIELDS:
+        if field in LIST_PREFERENCE_FIELDS:
+            preferences[field] = []
+        else:
+            preferences[field] = None
+
+
+def _clear_emotional_context(context):
+    """Clear current and desired emotional context."""
+
+    context["current_mood"] = None
+    context["current_emotion"] = None
+    context["current_emotions"] = []
+
+    context["desired_emotions"] = []
+    context["desired_experiences"] = []
+    context["desired_experience"] = []
+
+    context["target_mood"] = None
+    context["emotion_direction"] = None
+
+
+# ============================================================
+# 4. EXTRACTION HELPERS
+# ============================================================
+
 def _get_extraction(parsed_query):
-    """Get extraction data from wrapped or direct query dictionaries."""
+    """Get extraction data from wrapped or direct dictionaries."""
 
     if not isinstance(parsed_query, dict):
         return {}
 
-    for key in ("raw_extraction", "extraction", "extracted_data"):
+    for key in (
+        "raw_extraction",
+        "extraction",
+        "extracted_data",
+    ):
         value = parsed_query.get(key)
 
         if isinstance(value, dict):
@@ -118,90 +337,155 @@ def _get_value(extraction, parsed_query, *keys):
     return None
 
 
-def _has_value(value):
-    """Check whether a value contains useful information."""
+def _initialize_context_fields(context):
+    """Add missing fields to older conversation contexts."""
 
-    if value is None:
-        return False
+    defaults = create_conversation_context()
 
-    if isinstance(value, str) and not value.strip():
-        return False
+    for key, value in defaults.items():
+        if key not in context:
+            context[key] = deepcopy(value)
 
-    if isinstance(value, (list, tuple, set, dict)) and not value:
-        return False
+    if not isinstance(context.get("preferences"), dict):
+        context["preferences"] = {}
 
-    return True
+    for key, value in defaults["preferences"].items():
+        context["preferences"].setdefault(
+            key,
+            deepcopy(value),
+        )
 
+    if not isinstance(context.get("conversation_history"), list):
+        context["conversation_history"] = []
 
-def _to_list(value):
-    """Normalize strings and collections into lists."""
+    for field in (
+        "last_recommendation_ids",
+        "last_recommendation_titles",
+        "shown_movie_ids",
+        "shown_movie_titles",
+    ):
+        if not isinstance(context.get(field), list):
+            context[field] = []
 
-    if not _has_value(value):
-        return []
-
-    if isinstance(value, str):
-        return [
-            item.strip()
-            for item in value.split(",")
-            if item.strip()
-        ]
-
-    if isinstance(value, (list, tuple, set)):
-        return [
-            item for item in value
-            if _has_value(item)
-        ]
-
-    return [value]
+    return context
 
 
-def _merge_list(old_value, new_value):
-    """Merge list values without duplicates."""
-
-    old_items = _to_list(old_value)
-    new_items = _to_list(new_value)
-
-    result = list(old_items)
-
-    for item in new_items:
-        if item not in result:
-            result.append(item)
-
-    return result
-
+# ============================================================
+# 5. MESSAGE CLASSIFICATION
+# ============================================================
 
 def _is_preference_correction(user_message):
-    """Detect wording that indicates the user is changing a preference."""
+    """Detect explicit preference corrections."""
 
     if not isinstance(user_message, str):
         return False
 
+    patterns = [
+        r"\bactually\b",
+        r"\binstead\b",
+        r"\brather\b",
+        r"\bchange that\b",
+        r"\bchange it\b",
+        r"\bnot that\b",
+        r"\bsomething else\b",
+        r"\bforget that\b",
+        r"\bmake it\b",
+        r"\bi meant\b",
+        r"\bno,?\s+i want\b",
+        r"\bno,?\s+make it\b",
+        r"\bnahi,?\s*(?:mujhe|main)\b",
+        r"\buski jagah\b",
+        r"\biske bajay\b",
+        r"\bki jagah\b",
+        r"\bchange karo\b",
+    ]
+
     message = user_message.lower()
 
-    correction_phrases = (
-        "actually",
-        "instead",
-        "rather",
-        "change that",
-        "change it",
-        "not that",
-        "something else",
-        "forget that",
-        "make it",
+    return any(
+        re.search(pattern, message)
+        for pattern in patterns
     )
+
+
+def _is_follow_up_message(user_message):
+    """Detect a message that continues the previous request."""
+
+    if not isinstance(user_message, str):
+        return False
+
+    message = user_message.lower().strip()
+
+    if not message:
+        return False
 
     return any(
-        phrase in message
-        for phrase in correction_phrases
+        re.search(pattern, message)
+        for pattern in FOLLOW_UP_PATTERNS
     )
 
 
-def _detect_current_moods(user_message):
+def _is_new_independent_request(user_message, context):
     """
-    Detect multiple explicitly stated current emotions.
+    Decide whether a message starts a completely new search.
 
-    Does not treat a request for a sad movie as the user's own mood.
+    Short refinements and explicit follow-ups preserve context.
+    A new standalone recommendation request clears old filters.
     """
+
+    if not isinstance(user_message, str):
+        return False
+
+    message = user_message.lower().strip()
+
+    if not message:
+        return False
+
+    if not context.get("conversation_history"):
+        return False
+
+    # Explicit corrections and refinements preserve other preferences.
+    if _is_preference_correction(message):
+        return False
+
+    if _is_follow_up_message(message):
+        return False
+
+    # A standalone recommendation request is generally a new search.
+    has_new_request_language = any(
+        re.search(pattern, message)
+        for pattern in NEW_REQUEST_PATTERNS
+    )
+
+    if has_new_request_language:
+        return True
+
+    # A sufficiently complete sentence can be a new request even
+    # without using the word recommend or suggest.
+    word_count = len(message.split())
+
+    if word_count >= 6:
+        previous_message = (
+            context.get("last_user_message") or ""
+        ).lower()
+
+        # Avoid clearing context for a short answer to a clarification.
+        if context.get("pending_clarification"):
+            return False
+
+        # If the user repeats the same request, treat it as a new search.
+        if message != previous_message:
+            return True
+
+    return False
+
+
+# ============================================================
+# 6. CURRENT EMOTION DETECTION
+# ============================================================
+
+def _detect_current_moods(user_message):
+    """Detect explicitly stated current emotions."""
 
     if not isinstance(user_message, str):
         return []
@@ -213,136 +497,150 @@ def _detect_current_moods(user_message):
             r"\bi feel sad\b",
             r"\bi am sad\b",
             r"\bi'm sad\b",
-            r"\bi feel really sad\b",
             r"\bi'm feeling sad\b",
             r"\bi feel depressed\b",
             r"\bi'm feeling low\b",
             r"\bi feel low\b",
-            r"\bi'm too sad\b",
             r"\bi feel heartbroken\b",
             r"\bi'm heartbroken\b",
-            r"\b(?:and|but|also)\s+sad\b",
-            r"\b(?:and|but|also)\s+heartbroken\b",
+            r"\bmujhe udaas lag raha hai\b",
+            r"\bmain udaas hoon\b",
+            r"\bmann udaas hai\b",
+            r"\bdil udaas hai\b",
+            r"\bmain dukhi hoon\b",
+            r"\bmujhe bura lag raha hai\b",
         ],
+
         "happiness": [
             r"\bi feel happy\b",
             r"\bi am happy\b",
             r"\bi'm happy\b",
             r"\bi feel joyful\b",
             r"\bi'm feeling great\b",
-            r"\b(?:and|but|also)\s+happy\b",
-            r"\b(?:and|but|also)\s+joyful\b",
+            r"\bmain khush hoon\b",
+            r"\bmujhe khushi ho rahi hai\b",
+            r"\bmera mood achha hai\b",
+            r"\bmann khush hai\b",
         ],
+
         "anger": [
             r"\bi feel angry\b",
             r"\bi am angry\b",
             r"\bi'm angry\b",
             r"\bi feel irritated\b",
             r"\bi'm frustrated\b",
-            r"\b(?:and|but|also)\s+angry\b",
-            r"\b(?:and|but|also)\s+frustrated\b",
-            r"\b(?:and|but|also)\s+irritated\b",
+            r"\bmujhe gussa aa raha hai\b",
+            r"\bmain gusse mein hoon\b",
+            r"\bmujhe gussa hai\b",
+            r"\bmain naraz hoon\b",
         ],
+
         "stress": [
             r"\bi feel stressed\b",
             r"\bi am stressed\b",
             r"\bi'm stressed\b",
             r"\bi feel overwhelmed\b",
             r"\bi'm overwhelmed\b",
-            r"\b(?:and|but|also)\s+stressed\b",
-            r"\b(?:and|but|also)\s+overwhelmed\b",
+            r"\bmujhe tension hai\b",
+            r"\bmain pareshan hoon\b",
+            r"\bbahut pressure hai\b",
         ],
+
         "anxiety": [
             r"\bi feel anxious\b",
             r"\bi am anxious\b",
             r"\bi'm anxious\b",
-            r"\bi'm feeling anxious\b",
-            r"\bi am feeling anxious\b",
             r"\bi feel nervous\b",
             r"\bi'm nervous\b",
             r"\bi feel worried\b",
-            r"\b(?:and|but|also)\s+anxious\b",
-            r"\b(?:and|but|also)\s+nervous\b",
-            r"\b(?:and|but|also)\s+worried\b",
         ],
+
         "loneliness": [
             r"\bi feel lonely\b",
             r"\bi am lonely\b",
             r"\bi'm lonely\b",
             r"\bi feel alone\b",
-            r"\b(?:and|but|also)\s+lonely\b",
-            r"\b(?:and|but|also)\s+alone\b",
+            r"\bmain akela hoon\b",
+            r"\bmain akeli hoon\b",
+            r"\bmujhe akela lag raha hai\b",
+            r"\bmain tanha hoon\b",
         ],
+
         "boredom": [
             r"\bi feel bored\b",
             r"\bi am bored\b",
             r"\bi'm bored\b",
-            r"\b(?:and|but|also)\s+bored\b",
         ],
+
         "confusion": [
             r"\bi feel confused\b",
             r"\bi am confused\b",
             r"\bi'm confused\b",
-            r"\b(?:and|but|also)\s+confused\b",
         ],
+
         "fear": [
             r"\bi feel scared\b",
             r"\bi am scared\b",
             r"\bi'm scared\b",
             r"\bi feel afraid\b",
-            r"\b(?:and|but|also)\s+scared\b",
-            r"\b(?:and|but|also)\s+afraid\b",
         ],
+
         "curiosity": [
             r"\bi feel curious\b",
             r"\bi am curious\b",
             r"\bi'm curious\b",
-            r"\b(?:and|but|also)\s+curious\b",
         ],
+
         "hope": [
             r"\bi feel hopeful\b",
             r"\bi am hopeful\b",
             r"\bi'm hopeful\b",
-            r"\b(?:and|but|also)\s+hopeful\b",
         ],
+
         "guilt": [
             r"\bi feel guilty\b",
             r"\bi am guilty\b",
             r"\bi'm guilty\b",
-            r"\b(?:and|but|also)\s+guilty\b",
         ],
+
         "jealousy": [
             r"\bi feel jealous\b",
             r"\bi am jealous\b",
             r"\bi'm jealous\b",
-            r"\b(?:and|but|also)\s+jealous\b",
+        ],
+
+        "heartbreak": [
+            r"\bmy heart is broken\b",
+            r"\bdil toot gaya\b",
+            r"\bdil tut gaya\b",
+            r"\bmera dil toot gaya\b",
+            r"\bmera breakup hua hai\b",
         ],
     }
 
-    detected_emotions = []
+    detected = []
 
     for emotion, emotion_patterns in patterns.items():
         if any(
             re.search(pattern, message)
             for pattern in emotion_patterns
         ):
-            detected_emotions.append(emotion)
+            detected.append(emotion)
 
-    return detected_emotions
+    return detected
 
 
 def _detect_current_mood(user_message):
-    """
-    Backwards-compatible helper.
-
-    Returns the first detected current emotion.
-    Use _detect_current_moods() for multiple emotions.
-    """
+    """Return the first detected current emotion."""
 
     emotions = _detect_current_moods(user_message)
 
     return emotions[0] if emotions else None
 
+
+# ============================================================
+# 7. LANGUAGE DETECTION
+# ============================================================
 
 def _detect_language(user_message):
     """Detect a clearly requested movie language."""
@@ -363,6 +661,15 @@ def _detect_language(user_message):
         "Japanese": [r"\bjapanese\b"],
         "Spanish": [r"\bspanish\b"],
         "French": [r"\bfrench\b"],
+        "Chinese": [r"\bchinese\b", r"\bmandarin\b"],
+        "German": [r"\bgerman\b"],
+        "Italian": [r"\bitalian\b"],
+        "Russian": [r"\brussian\b"],
+        "Portuguese": [r"\bportuguese\b"],
+        "Bengali": [r"\bbengali\b", r"\bbangla\b"],
+        "Marathi": [r"\bmarathi\b"],
+        "Arabic": [r"\barabic\b"],
+        "Turkish": [r"\bturkish\b"],
     }
 
     for language, patterns in language_patterns.items():
@@ -375,17 +682,26 @@ def _detect_language(user_message):
     return None
 
 
+# ============================================================
+# 8. CONTEXT UPDATE
+# ============================================================
+
 def update_conversation_context(
     context,
     parsed_query,
     user_message=None,
 ):
     """
-    Update context using a newly parsed message.
+    Update conversation context from a newly parsed message.
 
-    Unmentioned preferences are retained.
-    Explicit corrections replace previous preferences.
-    Multiple current and desired emotions are supported.
+    Independent new requests:
+        Clear old search-specific preferences.
+
+    Follow-up requests:
+        Preserve relevant previous preferences.
+
+    Corrections:
+        Replace explicitly corrected preferences.
     """
 
     if not isinstance(context, dict):
@@ -394,13 +710,34 @@ def update_conversation_context(
     if not isinstance(parsed_query, dict):
         parsed_query = {}
 
+    context = _initialize_context_fields(context)
+
     extraction = _get_extraction(parsed_query)
-    preferences = context.setdefault("preferences", {})
+    preferences = context["preferences"]
 
     correction = _is_preference_correction(user_message)
 
+    is_new_request = _is_new_independent_request(
+        user_message,
+        context,
+    )
+
     # --------------------------------------------------------
-    # 1. Current emotions
+    # 1. RESET OLD SEARCH PREFERENCES WHEN NEEDED
+    # --------------------------------------------------------
+
+    if is_new_request:
+        _clear_request_preferences(preferences)
+        _clear_emotional_context(context)
+
+        context["pending_clarification"] = None
+        context["last_assistant_question"] = None
+
+        # Preserve recommendation history across independent searches
+        # to avoid showing the same movies again in this conversation.
+
+    # --------------------------------------------------------
+    # 2. CURRENT EMOTIONS
     # --------------------------------------------------------
 
     current_emotions = _to_list(
@@ -425,18 +762,26 @@ def update_conversation_context(
         current_emotions = _detect_current_moods(user_message)
 
     if current_emotions:
-        current_emotions = list(
-            dict.fromkeys(current_emotions)
+        current_emotions = _unique_list(current_emotions)
+
+        if correction or is_new_request:
+            context["current_emotions"] = current_emotions
+        else:
+            context["current_emotions"] = _merge_list(
+                context.get("current_emotions", []),
+                current_emotions,
+            )
+
+        context["current_emotion"] = (
+            context["current_emotions"][0]
         )
 
-        context["current_emotions"] = current_emotions
-
-        # Preserve the original single-emotion field.
-        context["current_emotion"] = current_emotions[0]
-        context["current_mood"] = current_emotions[0]
+        context["current_mood"] = (
+            context["current_emotions"][0]
+        )
 
     # --------------------------------------------------------
-    # 2. Desired emotions
+    # 3. DESIRED EMOTIONS
     # --------------------------------------------------------
 
     desired_emotions = _to_list(
@@ -448,11 +793,9 @@ def update_conversation_context(
     )
 
     if desired_emotions:
-        desired_emotions = list(
-            dict.fromkeys(desired_emotions)
-        )
+        desired_emotions = _unique_list(desired_emotions)
 
-        if correction:
+        if correction or is_new_request:
             context["desired_emotions"] = desired_emotions
         else:
             context["desired_emotions"] = _merge_list(
@@ -461,7 +804,7 @@ def update_conversation_context(
             )
 
     # --------------------------------------------------------
-    # 3. Desired movie experiences
+    # 4. DESIRED MOVIE EXPERIENCES
     # --------------------------------------------------------
 
     desired_experiences = _to_list(
@@ -473,56 +816,27 @@ def update_conversation_context(
         )
     )
 
-    if (
-        not desired_experiences
-        and not context.get("desired_experiences")
-        and context.get("desired_experience")
-    ):
-        desired_experiences = _to_list(
-            context.get("desired_experience")
-        )
-
-    new_genres = _to_list(
-        _get_value(
-            extraction,
-            parsed_query,
-            "genres",
-        )
-    )
-
-    if not desired_experiences and new_genres:
-        if any(
-            "romance" in str(genre).lower()
-            for genre in new_genres
-        ):
-            desired_experiences = ["romance"]
-
-        elif any(
-            "comedy" in str(genre).lower()
-            for genre in new_genres
-        ):
-            desired_experiences = ["feel_good"]
-
     if desired_experiences:
-        desired_experiences = list(
-            dict.fromkeys(desired_experiences)
+        desired_experiences = _unique_list(
+            desired_experiences
         )
 
-        if correction:
-            context["desired_experiences"] = desired_experiences
+        if correction or is_new_request:
+            context["desired_experiences"] = (
+                desired_experiences
+            )
         else:
             context["desired_experiences"] = _merge_list(
                 context.get("desired_experiences", []),
                 desired_experiences,
             )
 
-        # Legacy compatibility field.
         context["desired_experience"] = list(
             context["desired_experiences"]
         )
 
     # --------------------------------------------------------
-    # 4. Target mood and emotion direction
+    # 5. TARGET MOOD AND EMOTION DIRECTION
     # --------------------------------------------------------
 
     target_emotion = _get_value(
@@ -547,14 +861,20 @@ def update_conversation_context(
         )
 
     # --------------------------------------------------------
-    # 5. Movie genres
+    # 6. GENRES
     # --------------------------------------------------------
 
+    new_genres = _to_list(
+        _get_value(
+            extraction,
+            parsed_query,
+            "genres",
+        )
+    )
+
     if new_genres:
-        if correction:
-            preferences["genres"] = list(
-                dict.fromkeys(new_genres)
-            )
+        if correction or is_new_request:
+            preferences["genres"] = _unique_list(new_genres)
         else:
             preferences["genres"] = _merge_list(
                 preferences.get("genres", []),
@@ -562,7 +882,7 @@ def update_conversation_context(
             )
 
     # --------------------------------------------------------
-    # 6. Language
+    # 7. LANGUAGE
     # --------------------------------------------------------
 
     language = _get_value(
@@ -571,28 +891,21 @@ def update_conversation_context(
         "language",
     )
 
-    if not _has_value(language):
-        language = _detect_language(user_message)
+    explicit_language = _detect_language(user_message)
+
+    if explicit_language:
+        language = explicit_language
 
     if _has_value(language):
         preferences["language"] = deepcopy(language)
 
     # --------------------------------------------------------
-    # 7. Other movie preferences
+    # 8. OTHER MOVIE PREFERENCES
     # --------------------------------------------------------
 
-    for field in PREFERENCE_FIELDS:
+    for field in ALL_PREFERENCE_FIELDS:
 
-        if field in (
-            "current_emotion",
-            "current_emotions",
-            "desired_emotions",
-            "desired_experiences",
-            "target_emotion",
-            "emotion_direction",
-            "genres",
-            "language",
-        ):
+        if field in ("genres", "language"):
             continue
 
         new_value = _get_value(
@@ -604,29 +917,27 @@ def update_conversation_context(
         if not _has_value(new_value):
             continue
 
-        if field in (
-            "story_preferences",
-            "avoid",
-            "themes",
-            "keywords",
-            "streaming_providers",
-        ):
-            if correction:
-                preferences[field] = _to_list(new_value)
+        if field in LIST_PREFERENCE_FIELDS:
+
+            if correction or is_new_request:
+                preferences[field] = _unique_list(new_value)
             else:
                 preferences[field] = _merge_list(
                     preferences.get(field, []),
                     new_value,
                 )
-        else:
+
+        elif field in SCALAR_PREFERENCE_FIELDS:
+            # Explicitly supplied scalar values replace old values.
             preferences[field] = deepcopy(new_value)
 
     # --------------------------------------------------------
-    # 8. Track clarification state
+    # 9. CLARIFICATION STATE
     # --------------------------------------------------------
 
     needs_clarification = parsed_query.get(
-        "needs_clarification"
+        "needs_clarification",
+        False,
     )
 
     clarification_question = parsed_query.get(
@@ -646,22 +957,30 @@ def update_conversation_context(
         context["pending_clarification"] = None
 
     # --------------------------------------------------------
-    # 9. Save conversation message
+    # 10. HISTORY
     # --------------------------------------------------------
 
     if user_message:
-        context.setdefault(
-            "conversation_history", []
-        ).append({
+        context["conversation_history"].append({
             "role": "user",
             "message": user_message,
             "timestamp": datetime.now().isoformat(),
         })
 
+        context["last_user_message"] = user_message
+
+    # --------------------------------------------------------
+    # 11. UPDATE TIMESTAMP
+    # --------------------------------------------------------
+
     context["updated_at"] = datetime.now().isoformat()
 
     return context
 
+
+# ============================================================
+# 9. ASSISTANT MESSAGE HISTORY
+# ============================================================
 
 def add_assistant_message(context, assistant_message):
     """Save FeelFlix's response in conversation history."""
@@ -669,10 +988,10 @@ def add_assistant_message(context, assistant_message):
     if not isinstance(context, dict):
         context = create_conversation_context()
 
+    context = _initialize_context_fields(context)
+
     if assistant_message:
-        context.setdefault(
-            "conversation_history", []
-        ).append({
+        context["conversation_history"].append({
             "role": "assistant",
             "message": assistant_message,
             "timestamp": datetime.now().isoformat(),
@@ -683,41 +1002,123 @@ def add_assistant_message(context, assistant_message):
     return context
 
 
+# ============================================================
+# 10. RECOMMENDATION HISTORY
+# ============================================================
+
+def update_recommendation_history(
+    context,
+    movie_ids=None,
+    movie_titles=None,
+):
+    """
+    Store recently recommended movies.
+
+    This records recommendation history for future duplicate
+    prevention. Retrieval and ranking must still use these IDs
+    to actually exclude previously shown movies.
+    """
+
+    if not isinstance(context, dict):
+        context = create_conversation_context()
+
+    context = _initialize_context_fields(context)
+
+    movie_ids = _to_list(movie_ids)
+    movie_titles = _to_list(movie_titles)
+
+    context["last_recommendation_ids"] = list(movie_ids)
+    context["last_recommendation_titles"] = list(movie_titles)
+
+    context["shown_movie_ids"] = _unique_list(
+        context.get("shown_movie_ids", []) + movie_ids
+    )
+
+    context["shown_movie_titles"] = _unique_list(
+        context.get("shown_movie_titles", []) + movie_titles
+    )
+
+    context["updated_at"] = datetime.now().isoformat()
+
+    return context
+
+
+# ============================================================
+# 11. CONVERSATION SUMMARY
+# ============================================================
+
 def get_conversation_summary(context):
     """Return the important remembered preferences."""
 
     if not isinstance(context, dict):
         context = create_conversation_context()
 
-    preferences = context.get("preferences", {})
+    context = _initialize_context_fields(context)
+
+    preferences = context["preferences"]
 
     return {
         "current_mood": context.get("current_mood"),
+
         "current_emotion": context.get("current_emotion"),
-        "current_emotions": context.get("current_emotions", []),
-        "desired_emotions": context.get("desired_emotions", []),
-        "desired_experiences": context.get(
-            "desired_experiences",
-            context.get("desired_experience", []),
+
+        "current_emotions": deepcopy(
+            context.get("current_emotions", [])
         ),
-        "desired_experience": context.get(
-            "desired_experience",
-            [],
+
+        "desired_emotions": deepcopy(
+            context.get("desired_emotions", [])
         ),
+
+        "desired_experiences": deepcopy(
+            context.get("desired_experiences", [])
+        ),
+
+        "desired_experience": deepcopy(
+            context.get("desired_experience", [])
+        ),
+
         "target_mood": context.get("target_mood"),
-        "emotion_direction": context.get("emotion_direction"),
+
+        "emotion_direction": context.get(
+            "emotion_direction"
+        ),
+
         "pending_clarification": context.get(
             "pending_clarification"
         ),
+
         "last_assistant_question": context.get(
             "last_assistant_question"
         ),
+
         "preferences": deepcopy(preferences),
+
+        "last_recommendation_ids": deepcopy(
+            context.get("last_recommendation_ids", [])
+        ),
+
+        "last_recommendation_titles": deepcopy(
+            context.get("last_recommendation_titles", [])
+        ),
+
+        "shown_movie_ids": deepcopy(
+            context.get("shown_movie_ids", [])
+        ),
+
+        "shown_movie_titles": deepcopy(
+            context.get("shown_movie_titles", [])
+        ),
+
         "total_messages": len(
             context.get("conversation_history", [])
         ),
     }
 
+
+# ============================================================
+# 12. RESET CONVERSATION
+# ============================================================
 
 def reset_conversation_context():
     """Start a completely new conversation."""

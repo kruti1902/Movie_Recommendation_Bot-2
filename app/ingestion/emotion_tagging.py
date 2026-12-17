@@ -4,12 +4,15 @@ FeelFlix - Emotion Tagging
 
 Generates validated emotional metadata using Gemini.
 Preserves existing metadata and processes movies in safe batches.
+Includes persistent checkpoints, retry handling and review tracking.
 """
 
 import json
 import logging
+import os
 import re
 
+from pathlib import Path
 from time import sleep
 from types import SimpleNamespace
 
@@ -31,10 +34,15 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-BATCH_LIMIT = 5
+BATCH_LIMIT = 10
 REQUEST_DELAY_SECONDS = 1
 
 TABLE_NAME = "movies"
+
+CHECKPOINT_FILE = (
+    Path(__file__).resolve().parent
+    / "emotion_tagging_checkpoint.json"
+)
 
 SUPPORTED_EXPERIENCES = {
     "feel_good",
@@ -125,10 +133,114 @@ def get_movies_table():
 
 
 # --------------------------------------------------
-# HELPERS
+# CHECKPOINT HELPERS
+# --------------------------------------------------
+
+def get_checkpoint_source_key(source_name=None):
+    """Return an independent checkpoint key for each source."""
+
+    return source_name or "__all_sources__"
+
+
+def load_emotion_checkpoint(source_name=None):
+    """Load progress and review IDs for the selected source."""
+
+    if not CHECKPOINT_FILE.exists():
+        return {
+            "last_processed_id": 0,
+            "review_ids": [],
+        }
+
+    try:
+        with open(CHECKPOINT_FILE, "r") as file:
+            data = json.load(file)
+
+        source_key = get_checkpoint_source_key(source_name)
+
+        sources = data.get("sources", {})
+
+        checkpoint = sources.get(source_key, {})
+
+        return {
+            "last_processed_id": int(
+                checkpoint.get("last_processed_id", 0)
+            ),
+            "review_ids": checkpoint.get("review_ids", []),
+        }
+
+    except (
+        ValueError,
+        TypeError,
+        json.JSONDecodeError,
+        OSError,
+        AttributeError,
+    ):
+        logger.warning(
+            "Could not read checkpoint. Starting from ID 0."
+        )
+
+        return {
+            "last_processed_id": 0,
+            "review_ids": [],
+        }
+
+
+def save_emotion_checkpoint(
+    movie_id,
+    review_ids,
+    source_name=None,
+):
+    """Persist progress without overwriting other source checkpoints."""
+
+    source_key = get_checkpoint_source_key(source_name)
+
+    data = {"sources": {}}
+
+    if CHECKPOINT_FILE.exists():
+        try:
+            with open(CHECKPOINT_FILE, "r") as file:
+                existing_data = json.load(file)
+
+            if isinstance(existing_data, dict):
+                data = existing_data
+
+        except (
+            ValueError,
+            TypeError,
+            json.JSONDecodeError,
+            OSError,
+        ):
+            logger.warning(
+                "Existing checkpoint is invalid. Creating a new one."
+            )
+
+    if "sources" not in data or not isinstance(data["sources"], dict):
+        data["sources"] = {}
+
+    data["sources"][source_key] = {
+        "last_processed_id": int(movie_id),
+        "review_ids": sorted(set(review_ids)),
+    }
+
+    temporary_file = CHECKPOINT_FILE.with_suffix(".tmp")
+
+    with open(temporary_file, "w") as file:
+        json.dump(
+            data,
+            file,
+            indent=4,
+        )
+
+    os.replace(temporary_file, CHECKPOINT_FILE)
+
+
+# --------------------------------------------------
+# GENERAL HELPERS
 # --------------------------------------------------
 
 def get_value(movie, field, default=None):
+    """Read a value from a dictionary or movie object."""
+
     if isinstance(movie, dict):
         return movie.get(field, default)
 
@@ -136,17 +248,26 @@ def get_value(movie, field, default=None):
 
 
 def is_missing(value):
+    """
+    Identify genuinely missing metadata.
+
+    None means missing.
+    An empty list means evaluated with no applicable values.
+    """
+
     if value is None:
         return True
 
-    if isinstance(value, (list, tuple, dict)):
+    # Empty lists are valid evaluated metadata.
+    if isinstance(value, list):
+        return False
+
+    if isinstance(value, (tuple, dict)):
         return len(value) == 0
 
     if isinstance(value, str):
         return value.strip().lower() in {
             "",
-            "[]",
-            "{}",
             "null",
             "none",
             "unknown",
@@ -154,6 +275,10 @@ def is_missing(value):
 
     return False
 
+
+# --------------------------------------------------
+# PARSE GEMINI JSON
+# --------------------------------------------------
 
 def parse_gemini_json(response):
     """Extract JSON from Gemini response."""
@@ -181,10 +306,16 @@ def parse_gemini_json(response):
         )
 
         if not match:
-            raise ValueError("Invalid Gemini JSON response.")
+            raise ValueError(
+                "Invalid Gemini JSON response."
+            )
 
         return json.loads(match.group())
 
+
+# --------------------------------------------------
+# NORMALIZE LISTS
+# --------------------------------------------------
 
 def normalize_list(values, allowed=None):
     """Clean a list and optionally enforce allowed values."""
@@ -195,6 +326,7 @@ def normalize_list(values, allowed=None):
     cleaned = []
 
     for value in values:
+
         if not isinstance(value, str):
             continue
 
@@ -291,6 +423,8 @@ STRICT RULES:
     and is_happy_ending null.
 15. is_happy_ending must be true, false or null.
 16. Do not include explanations outside JSON.
+17. Return every field shown in the JSON schema.
+18. Use [] when a list has been evaluated and no applicable values exist.
 """
 
 
@@ -303,6 +437,26 @@ def validate_emotion_data(data):
 
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object.")
+
+    required_list_fields = [
+        "primary_emotions",
+        "secondary_emotions",
+        "emotional_experiences",
+        "mood_tags",
+        "themes",
+    ]
+
+    for field in required_list_fields:
+
+        if field not in data:
+            raise ValueError(
+                f"Gemini response missing required field: {field}"
+            )
+
+        if not isinstance(data[field], list):
+            raise ValueError(
+                f"Invalid list field returned by Gemini: {field}"
+            )
 
     valid_emotions = {
         str(value).strip().lower()
@@ -324,8 +478,13 @@ def validate_emotion_data(data):
         SUPPORTED_EXPERIENCES,
     )
 
-    mood_tags = normalize_list(data.get("mood_tags"))
-    themes = normalize_list(data.get("themes"))
+    mood_tags = normalize_list(
+        data.get("mood_tags")
+    )
+
+    themes = normalize_list(
+        data.get("themes")
+    )
 
     raw_intensity = data.get("emotional_intensity")
 
@@ -359,8 +518,6 @@ def validate_emotion_data(data):
     if not isinstance(happy_ending, bool):
         happy_ending = None
 
-    # Do not accept a happy-ending claim without
-    # an explicitly identified ending.
     if ending == "unknown":
         happy_ending = None
 
@@ -407,11 +564,16 @@ def tag_movie_emotions(movie):
 # PREPARE SAFE DATABASE UPDATE
 # --------------------------------------------------
 
-def prepare_metadata_update(movie, emotion_data, movies_table):
+def prepare_metadata_update(
+    movie,
+    emotion_data,
+    movies_table,
+):
     """
-    Update only missing fields with meaningful values.
+    Update only missing fields.
 
     Existing populated metadata is never overwritten.
+    Empty lists are accepted as evaluated metadata.
     """
 
     updates = {}
@@ -431,18 +593,20 @@ def prepare_metadata_update(movie, emotion_data, movies_table):
         if new_value is None:
             continue
 
-        # Do not save empty lists as successful tags.
-        if field in LIST_FIELDS and not new_value:
-            continue
+        if field in LIST_FIELDS:
+            if not isinstance(new_value, list):
+                continue
 
-        # Do not save unknown or unsupported endings.
-        if field == "ending_type" and new_value == "unknown":
-            continue
+        if field == "ending_type":
+            if new_value == "unknown":
+                continue
 
-        if field == "emotional_tone" and new_value == "unknown":
-            continue
+        if field == "emotional_tone":
+            if new_value == "unknown":
+                continue
 
         if field == "emotional_intensity":
+
             if not isinstance(new_value, int):
                 continue
 
@@ -450,6 +614,7 @@ def prepare_metadata_update(movie, emotion_data, movies_table):
                 continue
 
         if field == "is_happy_ending":
+
             if not isinstance(new_value, bool):
                 continue
 
@@ -463,51 +628,52 @@ def prepare_metadata_update(movie, emotion_data, movies_table):
 # --------------------------------------------------
 
 def get_missing_metadata_condition(movies_table):
-    """Build a condition using available metadata columns."""
+    """
+    Select movies missing all three core emotional fields.
+
+    This is the initial tagging pass.
+    Partially tagged movies require a separate enrichment pass.
+    """
+
+    emotional_fields = [
+        "primary_emotions",
+        "secondary_emotions",
+        "emotional_experiences",
+    ]
 
     conditions = []
 
-    for field in METADATA_FIELDS:
+    for field in emotional_fields:
 
         if field not in movies_table.columns:
             continue
 
-        if field in LIST_FIELDS:
-            conditions.append(
-                f"""
-                (
-                    {field} IS NULL
-                    OR {field}::text IN ('', '[]', '{{}}', 'null')
+        conditions.append(
+            f"""
+            (
+                {field} IS NULL
+                OR TRIM({field}::text) IN (
+                    '',
+                    'null',
+                    'none'
                 )
-                """
             )
-
-        elif field == "emotional_intensity":
-            conditions.append(
-                f"{field} IS NULL"
-            )
-
-        elif field == "is_happy_ending":
-            conditions.append(
-                f"{field} IS NULL"
-            )
-
-        else:
-            conditions.append(
-                f"""
-                (
-                    {field} IS NULL
-                    OR LOWER(TRIM({field}::text))
-                       IN ('', 'unknown', 'null')
-                )
-                """
-            )
+            """
+        )
 
     if not conditions:
-        raise RuntimeError("No emotional metadata columns found.")
+        raise RuntimeError(
+            "No emotional classification columns found."
+        )
 
-    return text("(" + " OR ".join(conditions) + ")")
+    return text(
+        "(" + " AND ".join(conditions) + ")"
+    )
 
+
+# --------------------------------------------------
+# SOURCE INFORMATION CONDITION
+# --------------------------------------------------
 
 def get_source_information_condition(movies_table):
     """Avoid selecting movies with no descriptive information."""
@@ -521,9 +687,15 @@ def get_source_information_condition(movies_table):
     conditions = []
 
     for field in source_fields:
+
         if field in movies_table.columns:
             conditions.append(
-                f"NULLIF(TRIM(COALESCE({field}::text, '')), '') IS NOT NULL"
+                f"""
+                NULLIF(
+                    TRIM(COALESCE({field}::text, '')),
+                    ''
+                ) IS NOT NULL
+                """
             )
 
     if not conditions:
@@ -531,18 +703,43 @@ def get_source_information_condition(movies_table):
             "No movie description columns found."
         )
 
-    return text("(" + " OR ".join(conditions) + ")")
+    return text(
+        "(" + " OR ".join(conditions) + ")"
+    )
 
 
 # --------------------------------------------------
 # PROCESS MOVIES
 # --------------------------------------------------
 
-def process_emotion_tagging(limit=BATCH_LIMIT):
-    """Process a safe batch of movies."""
+def process_emotion_tagging(
+    limit=BATCH_LIMIT,
+    source_name=None,
+    after_id=0,
+):
+    """Process a safe batch with persistent retry handling."""
 
     if not isinstance(limit, int) or limit <= 0:
-        raise ValueError("limit must be a positive integer.")
+        raise ValueError(
+            "limit must be a positive integer."
+        )
+
+    if not isinstance(after_id, int) or after_id < 0:
+        raise ValueError(
+            "after_id must be a non-negative integer."
+        )
+
+    checkpoint = load_emotion_checkpoint(source_name)
+
+    # Resume automatically unless a manual cursor is supplied.
+    if after_id == 0:
+        after_id = checkpoint["last_processed_id"]
+
+    last_id = after_id
+
+    review_ids = list(
+        checkpoint.get("review_ids", [])
+    )
 
     movies_table = get_movies_table()
 
@@ -554,20 +751,45 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
         movies_table
     )
 
+    if source_name:
+
+        if "data_source" not in movies_table.columns:
+            raise RuntimeError(
+                "The movies table does not contain data_source."
+            )
+
+        source_condition = (
+            source_condition
+            & (
+                movies_table.c.data_source == source_name
+            )
+        )
+
     processed = 0
     partially_tagged = 0
     failed = 0
     skipped = 0
+
     quota_exhausted = False
+    stopped_on_failure = False
+
+    # --------------------------------------------------
+    # SELECT BATCH
+    # --------------------------------------------------
 
     with engine.connect() as connection:
 
-        movies = connection.execute(
+        query = (
             select(movies_table)
             .where(missing_condition)
             .where(source_condition)
+            .where(movies_table.c.id > after_id)
             .order_by(movies_table.c.id)
             .limit(limit)
+        )
+
+        movies = connection.execute(
+            query
         ).mappings().all()
 
     logger.info(
@@ -575,11 +797,27 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
         len(movies),
     )
 
+    if source_name:
+        logger.info(
+            "Source filter: %s",
+            source_name,
+        )
+
+    logger.info(
+        "Starting after movie ID: %s",
+        after_id,
+    )
+
+    # --------------------------------------------------
+    # PROCESS EACH MOVIE
+    # --------------------------------------------------
+
     for index, row in enumerate(movies):
 
         movie = SimpleNamespace(**dict(row))
 
         try:
+
             logger.info(
                 "Tagging movie %s: %s",
                 index + 1,
@@ -588,8 +826,10 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
 
             emotion_data = tag_movie_emotions(movie)
 
-            # A movie must receive at least one meaningful
-            # emotional label to count as successfully tagged.
+            # ------------------------------------------
+            # CHECK EMOTIONAL EVIDENCE
+            # ------------------------------------------
+
             has_emotional_labels = bool(
                 emotion_data["primary_emotions"]
                 or emotion_data["secondary_emotions"]
@@ -597,6 +837,7 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
             )
 
             if not has_emotional_labels:
+
                 skipped += 1
 
                 logger.warning(
@@ -604,7 +845,24 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
                     movie.title,
                 )
 
+                # Save for manual review.
+                review_ids.append(movie.id)
+
+                # Deliberate skip: do not repeatedly block
+                # future batches on this movie.
+                last_id = movie.id
+
+                save_emotion_checkpoint(
+                    last_id,
+                    review_ids,
+                    source_name,
+                )
+
                 continue
+
+            # ------------------------------------------
+            # PREPARE DATABASE UPDATE
+            # ------------------------------------------
 
             updates = prepare_metadata_update(
                 movie,
@@ -613,10 +871,32 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
             )
 
             if not updates:
+
                 skipped += 1
+
+                logger.warning(
+                    "No new metadata available: %s",
+                    movie.title,
+                )
+
+                review_ids.append(movie.id)
+
+                last_id = movie.id
+
+                save_emotion_checkpoint(
+                    last_id,
+                    review_ids,
+                    source_name,
+                )
+
                 continue
 
+            # ------------------------------------------
+            # COMMIT DATABASE UPDATE
+            # ------------------------------------------
+
             with engine.begin() as connection:
+
                 connection.execute(
                     update(movies_table)
                     .where(
@@ -625,10 +905,48 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
                     .values(**updates)
                 )
 
+            # ------------------------------------------
+            # CHECK REMAINING MISSING METADATA
+            # ------------------------------------------
+
+            final_metadata = {
+                field: updates.get(
+                    field,
+                    get_value(movie, field)
+                )
+                for field in METADATA_FIELDS
+                if field in movies_table.columns
+            }
+
+            remaining_fields = [
+                field
+                for field, value in final_metadata.items()
+                if is_missing(value)
+            ]
+
+            # ------------------------------------------
+            # UPDATE CHECKPOINT AFTER COMMIT
+            # ------------------------------------------
+
             processed += 1
 
-            if len(updates) < len(METADATA_FIELDS):
+            last_id = movie.id
+
+            if remaining_fields:
+
                 partially_tagged += 1
+
+                logger.info(
+                    "Remaining unavailable metadata for %s: %s",
+                    movie.title,
+                    remaining_fields,
+                )
+
+            save_emotion_checkpoint(
+                last_id,
+                review_ids,
+                source_name,
+            )
 
             logger.info(
                 "Successfully tagged: %s | Fields updated: %s",
@@ -636,40 +954,76 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
                 len(updates),
             )
 
-            if index < len(movies) - 1:
-                sleep(REQUEST_DELAY_SECONDS)
-
         except Exception as error:
 
             failed += 1
+            stopped_on_failure = True
 
             error_message = str(error)
 
             if "GEMINI_QUOTA_EXHAUSTED" in error_message:
+
                 quota_exhausted = True
 
                 logger.error(
                     "Gemini quota exhausted. Stopping batch."
                 )
 
-                break
-
             logger.exception(
-                "Failed to tag movie: %s",
+                "Failed to tag movie ID %s: %s",
+                movie.id,
                 movie.title,
             )
 
+            logger.warning(
+                "Checkpoint remains at ID %s. "
+                "Movie ID %s will be retried.",
+                last_id,
+                movie.id,
+            )
+
+            # Stop immediately. Never pass a failed movie.
+            break
+
+        finally:
+
+            if (
+                index < len(movies) - 1
+                and not stopped_on_failure
+            ):
+                sleep(REQUEST_DELAY_SECONDS)
+
+    # --------------------------------------------------
+    # SUMMARY
+    # --------------------------------------------------
+
     print("\n========== EMOTION TAGGING SUMMARY ==========")
+
     print("Selected movies:", len(movies))
     print("Successfully tagged:", processed)
     print("Partially tagged:", partially_tagged)
-    print("Skipped:", skipped)
+    print("Skipped for review:", skipped)
     print("Failed:", failed)
+    print("Last processed movie ID:", last_id)
+    print("Movies requiring review:", len(set(review_ids)))
 
     if quota_exhausted:
-        print("Status: STOPPED - Gemini quota exhausted")
+
+        print(
+            "Status: STOPPED - Gemini quota exhausted"
+        )
+
+    elif stopped_on_failure:
+
+        print(
+            "Status: STOPPED - Failed movie will be retried"
+        )
+
     else:
-        print("Status: BATCH COMPLETED")
+
+        print(
+            "Status: BATCH COMPLETED"
+        )
 
     print("==============================================")
 
@@ -680,12 +1034,133 @@ def process_emotion_tagging(limit=BATCH_LIMIT):
         "skipped": skipped,
         "failed": failed,
         "quota_exhausted": quota_exhausted,
+        "last_id": last_id,
+        "review_ids": sorted(set(review_ids)),
     }
 
 
 # --------------------------------------------------
+
+
+# --------------------------------------------------
+# ENDING METADATA ENRICHMENT
+# --------------------------------------------------
+
+def process_ending_enrichment(limit=10):
+    """Enrich only missing ending metadata."""
+
+    checkpoint_file = Path(__file__).resolve().parent / (
+        "ending_enrichment_checkpoint.json"
+    )
+
+    checkpoint = {"last_processed_id": 0}
+
+    if checkpoint_file.exists():
+        try:
+            with open(checkpoint_file, "r") as file:
+                checkpoint = json.load(file)
+        except (ValueError, OSError):
+            logger.warning("Starting a fresh ending checkpoint.")
+
+    last_id = int(checkpoint.get("last_processed_id", 0))
+    movies_table = get_movies_table()
+
+    required_fields = {
+        "id", "title", "ending_type", "is_happy_ending"
+    }
+    missing_fields = required_fields - set(movies_table.columns.keys())
+
+    if missing_fields:
+        raise RuntimeError(
+            f"Missing database columns: {sorted(missing_fields)}"
+        )
+
+    missing_ending = text("""
+        (
+            ending_type IS NULL
+            OR LOWER(TRIM(ending_type::text))
+                IN ('', 'unknown', 'null', 'none')
+            OR is_happy_ending IS NULL
+        )
+    """)
+
+    source_condition = get_source_information_condition(movies_table)
+
+    with engine.connect() as connection:
+        movies = connection.execute(
+            select(movies_table)
+            .where(missing_ending)
+            .where(source_condition)
+            .where(movies_table.c.id > last_id)
+            .order_by(movies_table.c.id)
+            .limit(limit)
+        ).mappings().all()
+
+    print("Movies selected:", len(movies))
+
+    processed = 0
+    failed = 0
+
+    for movie_row in movies:
+        movie = SimpleNamespace(**dict(movie_row))
+
+        try:
+            print(f"Checking ending: {movie.title}")
+            emotion_data = tag_movie_emotions(movie)
+
+            updates = {}
+            current_ending = get_value(movie, "ending_type")
+            current_happy = get_value(movie, "is_happy_ending")
+
+            if is_missing(current_ending):
+                ending = emotion_data.get("ending_type")
+                if ending in ALLOWED_ENDINGS and ending != "unknown":
+                    updates["ending_type"] = ending
+
+            if current_happy is None:
+                happy = emotion_data.get("is_happy_ending")
+                if isinstance(happy, bool):
+                    updates["is_happy_ending"] = happy
+
+            if updates:
+                with engine.begin() as connection:
+                    connection.execute(
+                        update(movies_table)
+                        .where(movies_table.c.id == movie.id)
+                        .values(**updates)
+                    )
+                print("Updated:", updates)
+            else:
+                print("No reliable ending evidence:", movie.title)
+
+            last_id = movie.id
+            processed += 1
+
+            checkpoint_file.write_text(
+                json.dumps({"last_processed_id": last_id}, indent=4)
+            )
+
+        except Exception:
+            failed += 1
+            logger.exception(
+                "Ending enrichment failed for %s", movie.title
+            )
+            break
+
+        finally:
+            sleep(REQUEST_DELAY_SECONDS)
+
+    print("\nENDING ENRICHMENT SUMMARY")
+    print("Selected:", len(movies))
+    print("Processed:", processed)
+    print("Failed:", failed)
+    print("Last processed ID:", last_id)
+
 # MAIN EXECUTION
 # --------------------------------------------------
 
 if __name__ == "__main__":
-    process_emotion_tagging(limit=BATCH_LIMIT)
+
+    process_emotion_tagging(
+        limit=BATCH_LIMIT
+    )

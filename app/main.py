@@ -18,6 +18,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from app.db import test_database_connection
+from app.ml.index_manager import initialize_hybrid_index
 
 from app.chatbot.chat import (
     process_chat_message,
@@ -66,6 +67,22 @@ app = FastAPI(
 # 3. REQUEST MODELS
 # ============================================================
 
+
+
+@app.on_event("startup")
+def startup_initialize_hybrid_index():
+    """Initialize reusable TF-IDF and KNN indexes."""
+
+    try:
+        initialize_hybrid_index()
+        logger.info("FeelFlix hybrid indexes are ready.")
+    except Exception:
+        logger.exception(
+            "Hybrid index initialization failed. "
+            "The API will continue with retrieval fallback."
+        )
+
+
 class ChatRequest(BaseModel):
     """Incoming chatbot request."""
 
@@ -78,7 +95,6 @@ class ChatRequest(BaseModel):
     conversation_context: Optional[Dict[str, Any]] = None
 
     # Optional filters selected in the Streamlit sidebar.
-    # Existing chat requests remain backward compatible.
     selected_filters: Optional[Dict[str, Any]] = None
 
     limit: int = Field(
@@ -102,6 +118,9 @@ class RecommendationRequest(BaseModel):
         ge=1,
         le=20,
     )
+
+    # Filters selected by the user in Streamlit.
+    filters: Optional[Dict[str, Any]] = None
 
 
 # ============================================================
@@ -127,7 +146,7 @@ def serialize_recommendations(recommendations):
 
 
 def get_emotion_analysis(parsed_query):
-    """Extract emotion information for the API response."""
+    """Extract emotion information from parsed query."""
 
     if not isinstance(parsed_query, dict):
         parsed_query = {}
@@ -146,16 +165,19 @@ def get_emotion_analysis(parsed_query):
             or parsed_query.get("current_mood")
             or extraction.get("current_emotion")
         ),
+
         "desired_experiences": (
             parsed_query.get("desired_experiences")
             or extraction.get("desired_experiences")
             or []
         ),
+
         "target_mood": (
             parsed_query.get("target_emotion")
             or parsed_query.get("target_mood")
             or extraction.get("target_emotion")
         ),
+
         "emotion_direction": (
             parsed_query.get("emotion_direction")
             or extraction.get("emotion_direction")
@@ -203,13 +225,15 @@ def health_check():
         database_connected = test_database_connection()
 
         return {
-            "success": True,
+            "success": database_connected,
             "application": "FeelFlix",
+
             "status": (
                 "healthy"
                 if database_connected
                 else "unhealthy"
             ),
+
             "database": (
                 "connected"
                 if database_connected
@@ -341,14 +365,18 @@ def chat(request: ChatRequest):
                 "success",
                 True,
             ),
+
             "message": response_text,
             "response": response_text,
 
             "parsed_query": parsed_query,
 
             "filters_applied": (
-                result.get("recommendation_result", {}).get("filters_applied", {})
-                if isinstance(result.get("recommendation_result"), dict)
+                recommendation_result.get(
+                    "filters_applied",
+                    {},
+                )
+                if isinstance(recommendation_result, dict)
                 else {}
             ),
 
@@ -410,21 +438,75 @@ def recommend(request: RecommendationRequest):
     """
     Generate movie recommendations directly.
 
-    This endpoint uses the existing recommendation pipeline
-    without requiring conversation context.
+    Flow:
+
+        User query
+            |
+            v
+        Query parser
+            |
+            v
+        Merge explicit Streamlit filters
+            |
+            v
+        Movie retrieval
+            |
+            v
+        Hard filtering
+            |
+            v
+        Emotion-aware ranking
+            |
+            v
+        Structured movie recommendations
     """
 
     try:
 
+        logger.info(
+            "Received direct recommendation request."
+        )
+
+        # ----------------------------------------------------
+        # STEP 1: PARSE USER QUERY
+        # ----------------------------------------------------
+
         parsed_query = parse_user_query(
             user_message=request.query,
         )
+
+        if not isinstance(parsed_query, dict):
+            parsed_query = {}
+
+        # ----------------------------------------------------
+        # STEP 2: APPLY EXPLICIT STREAMLIT FILTERS
+        # ----------------------------------------------------
+
+        selected_filters = request.filters or {}
+
+        # Explicit user selections take priority over
+        # automatically extracted query preferences.
+        parsed_query.update(selected_filters)
+
+        logger.info(
+            "Direct recommendation filters: %s",
+            list(selected_filters.keys()),
+        )
+
+        # ----------------------------------------------------
+        # STEP 3: RUN EXISTING RECOMMENDATION PIPELINE
+        # ----------------------------------------------------
 
         result = get_recommendations(
             user_query=request.query,
             parsed_query=parsed_query,
             limit=request.limit,
         )
+
+        if not isinstance(result, dict):
+            raise RuntimeError(
+                "Recommendation service returned an invalid response."
+            )
 
         recommendations = result.get(
             "recommendations",
@@ -434,8 +516,20 @@ def recommend(request: RecommendationRequest):
         if not isinstance(recommendations, list):
             recommendations = []
 
+        # ----------------------------------------------------
+        # STEP 4: RETURN STRUCTURED RESPONSE
+        # ----------------------------------------------------
+
         return {
-            "success": True,
+            "success": result.get(
+                "success",
+                True,
+            ),
+
+            "message": result.get(
+                "message",
+                "Movie recommendations generated successfully.",
+            ),
 
             "recommendations": serialize_recommendations(
                 recommendations
@@ -445,10 +539,20 @@ def recommend(request: RecommendationRequest):
                 recommendations
             ),
 
+            "filters_applied": result.get(
+                "filters_applied",
+                {},
+            ),
+
             "recommendation_result": result,
         }
 
     except ValueError as error:
+
+        logger.warning(
+            "Invalid recommendation request: %s",
+            error,
+        )
 
         raise HTTPException(
             status_code=400,

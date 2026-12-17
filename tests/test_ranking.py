@@ -305,3 +305,126 @@ def run_tests():
 
 if __name__ == "__main__":
     run_tests()
+
+
+# --------------------------------------------------
+# PYTEST-COLLECTED RANKING TESTS
+# --------------------------------------------------
+
+import pytest
+
+
+@pytest.mark.parametrize(
+    "case",
+    TEST_CASES,
+    ids=[case["name"] for case in TEST_CASES],
+)
+def test_ranking_scenarios(case):
+    good_score = calculate_movie_score(
+        case["good"],
+        case["query"],
+    )["final_score"]
+
+    bad_score = calculate_movie_score(
+        case["bad"],
+        case["query"],
+    )["final_score"]
+
+    assert good_score > bad_score, (
+        f"{case['name']}: expected matching movie to rank higher. "
+        f"Good={good_score}, Bad={bad_score}"
+    )
+
+
+def test_ranking_order():
+    movies = [
+        TEST_CASES[1]["bad"],
+        TEST_CASES[1]["good"],
+    ]
+
+    ranked = rank_movies(
+        movies,
+        TEST_CASES[1]["query"],
+        top_k=2,
+    )
+
+    assert ranked[0]["movie"].title == "Emotional Drama"
+
+
+def test_lighthearted_story_ranks_above_dark_comedy():
+    query = {"story_preferences": ["light-hearted"]}
+
+    light_movie = {
+        "title": "Feel Good Comedy",
+        "emotional_experiences": ["feel_good", "playful"],
+        "mood_tags": ["cheerful"],
+        "themes": ["wholesome"],
+        "keywords": ["funny", "lighthearted"],
+        "emotional_tone": "cheerful",
+        "overview": "A funny and uplifting journey.",
+        "storyline": "A cheerful story about friendship.",
+        "tagline": "A joyful adventure.",
+    }
+
+    dark_movie = {
+        "title": "Disturbing Dark Comedy",
+        "emotional_experiences": ["dark_comedy"],
+        "mood_tags": ["dark"],
+        "themes": ["disturbing"],
+        "keywords": ["dark humor", "tragedy"],
+        "emotional_tone": "dark",
+        "overview": "A disturbing story involving tragedy.",
+        "storyline": "Dark humor mixed with serious themes.",
+        "tagline": "A bleak story.",
+    }
+
+    light_score = calculate_movie_score(
+        light_movie, query
+    )["component_scores"]["story"]
+
+    dark_score = calculate_movie_score(
+        dark_movie, query
+    )["component_scores"]["story"]
+
+    assert light_score > dark_score
+
+
+def test_dark_comedy_is_rewarded_when_explicitly_requested():
+    query = {"story_preferences": ["dark_comedy"]}
+
+    dark_movie = {
+        "title": "Dark Comedy",
+        "emotional_experiences": ["dark_comedy"],
+        "themes": ["dark_comedy"],
+        "keywords": ["dark humor"],
+        "emotional_tone": "dark",
+    }
+
+    ordinary_movie = {
+        "title": "Ordinary Comedy",
+        "emotional_experiences": ["feel_good"],
+        "themes": [],
+        "keywords": ["family"],
+        "emotional_tone": "cheerful",
+    }
+
+    dark_score = calculate_movie_score(
+        dark_movie, query
+    )["component_scores"]["story"]
+
+    ordinary_score = calculate_movie_score(
+        ordinary_movie, query
+    )["component_scores"]["story"]
+
+    assert dark_score > ordinary_score
+
+
+def test_comedy_without_story_metadata_gets_neutral_story_score():
+    movie = make_movie("Ordinary Comedy", genres=["Comedy"])
+
+    result = calculate_movie_score(
+        movie,
+        {"story_preferences": ["light-hearted"]},
+    )
+
+    assert result["component_scores"]["story"] == 0.5

@@ -610,7 +610,7 @@ EXPERIENCE_KEYWORDS = {
 
     "feel_good": [
         "uplifting", "positive", "cheerful",
-        "funny", "wholesome",
+        "wholesome",
     ],
 
     "tearjerker": [
@@ -704,7 +704,7 @@ EXPERIENCE_KEYWORDS = {
 
     "playful": [
         "fun", "lighthearted", "playful",
-        "comedy", "humorous",
+        "comedy", "humorous", "funny",
     ],
 
     "emotionally_intense": [
