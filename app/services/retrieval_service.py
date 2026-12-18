@@ -10,6 +10,7 @@ structured metadata retrieval and hybrid ML reranking.
 import logging
 import re
 import unicodedata
+import time
 
 from sqlalchemy import or_
 
@@ -193,37 +194,162 @@ def get_movie_identity(movie):
     )
 
 
+class MergedMovie:
+    """Expose merged metadata without modifying the original ORM object."""
+
+    def __init__(self, original, overrides):
+        self._original = original
+        self._overrides = overrides
+
+    def __getattr__(self, name):
+        if name in self._overrides:
+            return self._overrides[name]
+        return getattr(self._original, name)
+
+
+MERGE_LIST_FIELDS = {
+    "genres",
+    "keywords",
+    "primary_emotions",
+    "secondary_emotions",
+    "emotional_experiences",
+    "mood_tags",
+    "themes",
+    "streaming_providers",
+}
+
+MERGE_TEXT_FIELDS = {"overview", "storyline", "tagline"}
+
+MERGE_FILL_FIELDS = {
+    "original_title",
+    "runtime",
+    "content_rating",
+    "emotional_intensity",
+    "emotional_tone",
+    "ending_type",
+    "is_happy_ending",
+    "poster_path",
+    "backdrop_path",
+    "streaming_region",
+}
+
+
+def _merge_json_values(first, second):
+    """Combine JSON metadata without duplicating values."""
+
+    if first is None:
+        return second
+
+    if second is None:
+        return first
+
+    if isinstance(first, list) and isinstance(second, list):
+        result = list(first)
+        for value in second:
+            if value not in result:
+                result.append(value)
+        return result
+
+    if isinstance(first, dict) and isinstance(second, dict):
+        result = dict(first)
+        for key, value in second.items():
+            if key not in result:
+                result[key] = value
+            elif isinstance(result[key], (list, dict)) and isinstance(
+                value, type(result[key])
+            ):
+                result[key] = _merge_json_values(result[key], value)
+        return result
+
+    if isinstance(first, (list, dict)) and not first:
+        return second
+
+    return first
+
+
+def merge_movie_metadata(first, second):
+    """Merge descriptive metadata while preserving the first record."""
+
+    merged = {}
+
+    for field in MERGE_LIST_FIELDS:
+        value = _merge_json_values(
+            get_movie_value(first, field),
+            get_movie_value(second, field),
+        )
+        if value is not None:
+            merged[field] = value
+
+    for field in MERGE_TEXT_FIELDS:
+        values = [
+            value
+            for value in (
+                get_movie_value(first, field),
+                get_movie_value(second, field),
+            )
+            if isinstance(value, str) and value.strip()
+        ]
+        if values:
+            merged[field] = max(values, key=len)
+
+    for field in MERGE_FILL_FIELDS:
+        first_value = get_movie_value(first, field)
+        second_value = get_movie_value(second, field)
+
+        if first_value is not None and first_value != "":
+            merged[field] = first_value
+        elif second_value is not None and second_value != "":
+            merged[field] = second_value
+
+    if isinstance(first, dict):
+        result = dict(first)
+        result.update(merged)
+        return result
+
+    return MergedMovie(first, merged)
+
+
 def deduplicate_movies(movies):
-    """Remove duplicate movie records while preserving order."""
+    """Merge duplicate metadata while preserving order and identity."""
 
     unique_movies = []
-    seen_ids = set()
-    seen_identities = set()
+    seen_ids = {}
+    seen_identities = {}
 
     for movie in movies:
-
         movie_id = get_movie_value(movie, "id")
         identity = get_movie_identity(movie)
 
-        if movie_id is not None and movie_id in seen_ids:
-            continue
-
-        if identity is not None and identity in seen_identities:
-            continue
+        existing_index = None
 
         if movie_id is not None:
-            seen_ids.add(movie_id)
+            existing_index = seen_ids.get(movie_id)
+
+        if existing_index is None and identity is not None:
+            existing_index = seen_identities.get(identity)
+
+        if existing_index is not None:
+            merged = merge_movie_metadata(
+                unique_movies[existing_index],
+                movie,
+            )
+            unique_movies[existing_index] = merged
+            continue
+
+        index = len(unique_movies)
+        unique_movies.append(movie)
+
+        if movie_id is not None:
+            seen_ids[movie_id] = index
 
         if identity is not None:
-            seen_identities.add(identity)
-
-        unique_movies.append(movie)
+            seen_identities[identity] = index
 
     removed = len(movies) - len(unique_movies)
 
     if removed:
         logger.info(
-            "Removed %s duplicate movie records.",
+            "Merged metadata from %s duplicate movie records.",
             removed,
         )
 
@@ -234,62 +360,20 @@ def merge_movie_candidates(semantic_movies, metadata_movies, limit):
     """
     Interleave semantic and metadata results.
 
-    Preserve source ordering and return at most `limit`
-    unique candidates.
-
-    Uses sets for efficient duplicate detection.
+    Merge duplicate metadata while preserving retrieval order.
     """
 
-    combined_movies = []
-
-    seen_ids = set()
-    seen_identities = set()
-
-    max_length = max(
-        len(semantic_movies),
-        len(metadata_movies),
-    )
+    combined = []
+    max_length = max(len(semantic_movies), len(metadata_movies))
 
     for index in range(max_length):
-
-        candidates = []
-
         if index < len(semantic_movies):
-            candidates.append(semantic_movies[index])
+            combined.append(semantic_movies[index])
 
         if index < len(metadata_movies):
-            candidates.append(metadata_movies[index])
+            combined.append(metadata_movies[index])
 
-        for movie in candidates:
-
-            movie_id = get_movie_value(movie, "id")
-            identity = get_movie_identity(movie)
-
-            duplicate_by_id = (
-                movie_id is not None
-                and movie_id in seen_ids
-            )
-
-            duplicate_by_identity = (
-                identity is not None
-                and identity in seen_identities
-            )
-
-            if duplicate_by_id or duplicate_by_identity:
-                continue
-
-            combined_movies.append(movie)
-
-            if movie_id is not None:
-                seen_ids.add(movie_id)
-
-            if identity is not None:
-                seen_identities.add(identity)
-
-            if len(combined_movies) >= limit:
-                return combined_movies
-
-    return combined_movies
+    return deduplicate_movies(combined)[:limit]
 
 
 # --------------------------------------------------
@@ -665,17 +749,25 @@ def retrieve_movies_for_query(
     # STEP 1: SEMANTIC RETRIEVAL
     # --------------------------------------------------
 
+    retrieval_started = time.perf_counter()
     semantic_movies = []
 
     try:
 
+        embedding_started = time.perf_counter()
         query_embedding = generate_query_embedding(
             user_query,
             preferences,
         )
 
+        logger.info(
+            "PERF query_embedding_ms=%.2f",
+            (time.perf_counter() - embedding_started) * 1000,
+        )
+
         if query_embedding is not None:
 
+            semantic_started = time.perf_counter()
             semantic_movies = retrieve_similar_movies(
                 query_embedding=query_embedding,
                 limit=candidate_limit,
@@ -684,6 +776,10 @@ def retrieve_movies_for_query(
                 max_year=max_year,
                 exclude_movie_ids=exclude_movie_ids,
                 exclude_movie_titles=exclude_movie_titles,
+            )
+            logger.info(
+                "PERF semantic_db_ms=%.2f",
+                (time.perf_counter() - semantic_started) * 1000,
             )
 
     except Exception:
@@ -696,6 +792,7 @@ def retrieve_movies_for_query(
     # STEP 2: METADATA RETRIEVAL
     # --------------------------------------------------
 
+    metadata_started = time.perf_counter()
     metadata_movies = []
 
     try:
@@ -709,6 +806,10 @@ def retrieve_movies_for_query(
             exclude_movie_ids=exclude_movie_ids,
             exclude_movie_titles=exclude_movie_titles,
         )
+        logger.info(
+            "PERF metadata_db_ms=%.2f",
+            (time.perf_counter() - metadata_started) * 1000,
+        )
 
     except Exception:
         logger.exception(
@@ -719,6 +820,7 @@ def retrieve_movies_for_query(
     # STEP 3: INTERLEAVE AND DEDUPLICATE
     # --------------------------------------------------
 
+    merge_started = time.perf_counter()
     combined_movies = merge_movie_candidates(
         semantic_movies=semantic_movies,
         metadata_movies=metadata_movies,
@@ -729,6 +831,11 @@ def retrieve_movies_for_query(
         combined_movies,
         exclude_movie_ids=exclude_movie_ids,
         exclude_movie_titles=exclude_movie_titles,
+    )
+
+    logger.info(
+        "PERF candidate_merge_ms=%.2f",
+        (time.perf_counter() - merge_started) * 1000,
     )
 
     logger.info(
@@ -743,6 +850,7 @@ def retrieve_movies_for_query(
     # --------------------------------------------------
 
     hybrid_movies = combined_movies
+    hybrid_started = time.perf_counter()
 
     if combined_movies:
 
@@ -769,8 +877,44 @@ def retrieve_movies_for_query(
                 except (TypeError, ValueError, OverflowError):
                     continue
 
+            # Enrich lexical retrieval with desired emotional tags only.
+            # Keep current emotions out of the recommendation query.
+            emotion_mapping = preferences.get("emotion_mapping", {})
+            recommendation_tags = (
+                emotion_mapping.get("recommendation_tags", [])
+                if isinstance(emotion_mapping, dict)
+                else []
+            )
+
+            if not isinstance(recommendation_tags, list):
+                recommendation_tags = []
+
+            desired_tags = [
+                tag.strip()
+                for tag in recommendation_tags
+                if isinstance(tag, str) and tag.strip()
+            ]
+
+            emotion_direction = str(
+                preferences.get("emotion_direction") or ""
+            ).strip().upper()
+
+            if emotion_direction == "CHANGE" and desired_tags:
+                # Mood-change requests should retrieve by the desired
+                # viewing experience, not the user's current negative mood.
+                hybrid_query = " ".join(desired_tags)
+            else:
+                hybrid_query = " ".join(
+                    [user_query.strip()] + desired_tags
+                )
+
+            logger.info(
+                "Hybrid retrieval query: %s",
+                hybrid_query,
+            )
+
             hybrid_results = hybrid_engine.recommend(
-                query=user_query,
+                query=hybrid_query,
                 limit=candidate_limit,
                 semantic_results=combined_movies,
                 exclude_ids=hybrid_exclude_ids,
@@ -817,11 +961,21 @@ def retrieve_movies_for_query(
     # --------------------------------------------------
 
     logger.info(
+        "PERF hybrid_reranking_ms=%.2f",
+        (time.perf_counter() - hybrid_started) * 1000,
+    )
+
+    logger.info(
         "Hybrid retrieval completed: "
         "semantic=%s, metadata=%s, combined=%s",
         len(semantic_movies),
         len(metadata_movies),
         len(hybrid_movies),
+    )
+
+    logger.info(
+        "PERF total_retrieval_ms=%.2f",
+        (time.perf_counter() - retrieval_started) * 1000,
     )
 
     return hybrid_movies

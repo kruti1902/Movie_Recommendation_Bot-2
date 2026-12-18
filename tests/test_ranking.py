@@ -428,3 +428,124 @@ def test_comedy_without_story_metadata_gets_neutral_story_score():
     )
 
     assert result["component_scores"]["story"] == 0.5
+
+
+def test_feel_good_movie_ranks_above_mixed_revenge_movie():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    good = make_movie(
+        "Uplifting Story",
+        ["feel_good", "comforting"],
+        ["happiness", "peace"],
+    )
+
+    mixed = make_movie(
+        "Revenge Story",
+        ["feel_good", "revenge_driven"],
+        ["happiness", "peace"],
+    )
+
+    good_score = calculate_movie_score(good, query)["final_score"]
+    mixed_score = calculate_movie_score(mixed, query)["final_score"]
+
+    assert good_score > mixed_score, (
+        f"Mixed revenge content was not penalized: "
+        f"good={good_score}, mixed={mixed_score}"
+    )
+
+
+def test_tagged_feel_good_movie_ranks_above_disturbing_untagged_movie():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness"],
+    }
+
+    good = make_movie(
+        "Uplifting Story",
+        ["feel_good", "comforting"],
+        ["happiness"],
+    )
+
+    disturbing = make_movie(
+        "Happiness",
+        rating=8.0,
+        popularity=100,
+    )
+    disturbing.keywords = [
+        "rape", "pedophilia", "stalker", "unhappiness"
+    ]
+    disturbing.overview = "A disturbing and bleak story."
+
+    good_score = calculate_movie_score(good, query)["final_score"]
+    disturbing_score = calculate_movie_score(
+        disturbing, query
+    )["final_score"]
+
+    assert good_score > disturbing_score, (
+        f"Disturbing untagged movie ranked too highly: "
+        f"good={good_score}, disturbing={disturbing_score}"
+    )
+
+
+def test_mood_change_excludes_unrelated_emotional_tags():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness"],
+    }
+
+    relevant_movie = make_movie(
+        "Feel Good Movie",
+        experiences=["feel_good"],
+        primary=["happiness"],
+    )
+
+    unrelated_movie = make_movie(
+        "Sad Drama",
+        experiences=["heartbreaking"],
+        primary=["sadness"],
+    )
+
+    ranked = rank_movies(
+        [unrelated_movie, relevant_movie],
+        parsed_query=query,
+        top_k=10,
+    )
+
+    titles = [item["movie"].title for item in ranked]
+
+    assert titles == ["Feel Good Movie"]
+
+
+def test_mood_change_returns_empty_when_no_movies_match():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness"],
+    }
+
+    movies = [
+        make_movie(
+            "Sad Drama",
+            experiences=["heartbreaking"],
+            primary=["sadness"],
+        ),
+        make_movie(
+            "Dark Thriller",
+            experiences=["dark"],
+            primary=["fear"],
+        ),
+    ]
+
+    ranked = rank_movies(
+        movies,
+        parsed_query=query,
+        top_k=10,
+    )
+
+    assert ranked == []

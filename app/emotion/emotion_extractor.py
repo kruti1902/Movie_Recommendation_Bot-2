@@ -2,6 +2,7 @@
 import json
 import re
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from app.llm import generate_response
@@ -1733,16 +1734,28 @@ def extract_emotion_and_intent(
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("User message cannot be empty.")
 
+    extraction_started = time.perf_counter()
     cleaned_message = user_message.strip()
 
+    prompt_started = time.perf_counter()
     prompt = build_extraction_prompt(
         user_message=cleaned_message,
         conversation_context=conversation_context,
     )
+    logger.info(
+        "PERF extraction_prompt_ms=%.2f",
+        (time.perf_counter() - prompt_started) * 1000,
+    )
 
     try:
+        gemini_started = time.perf_counter()
         gemini_response = generate_response(prompt)
+        logger.info(
+            "PERF gemini_api_ms=%.2f",
+            (time.perf_counter() - gemini_started) * 1000,
+        )
 
+        validation_started = time.perf_counter()
         extracted_data = parse_gemini_json(
             gemini_response
         )
@@ -1752,11 +1765,20 @@ def extract_emotion_and_intent(
         )
 
         logger.info(
+            "PERF gemini_parse_validation_ms=%.2f",
+            (time.perf_counter() - validation_started) * 1000,
+        )
+
+        logger.info(
             "Gemini extraction successful. Intent: %s, Confidence: %.2f",
             validated_data["intent"],
             validated_data["confidence"],
         )
 
+        logger.info(
+            "PERF total_extraction_ms=%.2f",
+            (time.perf_counter() - extraction_started) * 1000,
+        )
         return validated_data
 
     except Exception as error:
@@ -1767,16 +1789,25 @@ def extract_emotion_and_intent(
             error,
         )
 
+        fallback_started = time.perf_counter()
         fallback_result = extract_emotion_locally(
             user_message=cleaned_message,
             conversation_context=conversation_context,
         )
 
         logger.info(
+            "PERF local_fallback_ms=%.2f",
+            (time.perf_counter() - fallback_started) * 1000,
+        )
+        logger.info(
             "Local extraction completed. Intent: %s",
             fallback_result["intent"],
         )
 
+        logger.info(
+            "PERF total_extraction_ms=%.2f",
+            (time.perf_counter() - extraction_started) * 1000,
+        )
         return fallback_result
 
 

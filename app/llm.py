@@ -33,14 +33,14 @@ logger = logging.getLogger(__name__)
 # 2. GEMINI CONFIGURATION
 # =====================================================
 
-GEMINI_TIMEOUT_MS = 20000
+GEMINI_TIMEOUT_MS = 10000
 
 # SDK-level retries
 GEMINI_RETRY_ATTEMPTS = 1
 
 # Application-level retries
-GEMINI_MAX_ATTEMPTS = 3
-GEMINI_RETRY_DELAY = 5
+GEMINI_MAX_ATTEMPTS = 1
+GEMINI_RETRY_DELAY = 0
 
 
 # =====================================================

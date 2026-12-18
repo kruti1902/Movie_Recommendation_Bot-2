@@ -135,3 +135,24 @@ def test_preserves_similar_title_with_different_plot():
     result = prepare_ranked_recommendations(movies)
 
     assert len(result) == 2
+
+def test_result_limit_does_not_count_unreturned_movies_as_duplicates(caplog):
+    import logging
+
+    movies = [
+        ranked({
+            "id": movie_id,
+            "title": f"Unique Movie {movie_id}",
+            "release_year": 2000 + movie_id,
+            "language": "en",
+        }, 0.99 - movie_id / 100)
+        for movie_id in range(1, 6)
+    ]
+
+    with caplog.at_level(logging.INFO):
+        result = prepare_ranked_recommendations(movies, limit=2)
+
+    assert len(result) == 2
+    assert "Removed 3 duplicate ranked movie records." not in caplog.text
+    assert "Removed 0 duplicate ranked movie records." not in caplog.text
+

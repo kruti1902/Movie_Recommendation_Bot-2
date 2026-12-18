@@ -427,8 +427,12 @@ def matches_boolean_preference(movie, field, requested_value):
     expected = to_boolean(requested_value)
     actual = to_boolean(get_movie_value(movie, field))
 
-    if expected is None or actual is None:
-        return False
+    if expected is None:
+        return True
+
+    # Unknown metadata should not automatically reject a movie.
+    if actual is None:
+        return True
 
     return actual == expected
 
@@ -473,8 +477,9 @@ def matches_ending(movie, ending_preference=None):
             "positive",
         }
 
-    if not ending:
-        return False
+    # Missing or unknown ending metadata is not a confirmed mismatch.
+    if ending in {"", "unknown", "none", "null"}:
+        return True
 
     ending_aliases = {
         "sad": {"sad", "sad ending", "tragic", "tragic ending"},

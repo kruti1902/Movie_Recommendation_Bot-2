@@ -56,60 +56,105 @@ def generate_embedding(text):
 
 def generate_query_embedding(user_query, parsed_query=None):
     """
-    Generate an embedding using the user's request
-    and extracted emotional preferences.
+    Generate a query embedding.
+
+    For mood-change requests, prioritize the desired viewing
+    experience instead of mixing it with the user's current mood.
     """
 
     if not isinstance(user_query, str) or not user_query.strip():
         raise ValueError("User query cannot be empty.")
 
-    text_parts = [user_query.strip()]
+    text_parts = []
 
     if isinstance(parsed_query, dict):
+        direction = str(
+            parsed_query.get("emotion_direction") or ""
+        ).upper()
 
-        # Include current and desired emotional information.
-        emotion_fields = [
-            "current_emotion",
-            "current_emotions",
-            "current_mood",
-            "desired_emotions",
-            "desired_experiences",
-            "desired_experience",
-            "target_emotion",
-            "target_mood",
-            "emotion_direction",
-        ]
-
-        for key in emotion_fields:
-            value = parsed_query.get(key)
-
-            if isinstance(value, list):
-                text_parts.extend(
-                    str(item) for item in value if item
-                )
-            elif value:
-                text_parts.append(str(value))
-
-        # Preserve existing emotion mapping support.
         mapping = parsed_query.get("emotion_mapping", {})
-
         if not isinstance(mapping, dict):
             mapping = {}
 
-        for value in mapping.values():
-            if isinstance(value, list):
-                text_parts.extend(
-                    str(item) for item in value if item
-                )
-            elif isinstance(value, str) and value.strip():
-                text_parts.append(value)
+        # Mood transformation: focus on the desired outcome.
+        if direction == "CHANGE":
+            recommendation_tags = mapping.get(
+                "recommendation_tags", []
+            )
 
-    # Remove duplicate text while preserving order.
+            if isinstance(recommendation_tags, list):
+                text_parts.extend(
+                    str(tag).strip()
+                    for tag in recommendation_tags
+                    if tag and str(tag).strip()
+                )
+
+            for key in (
+                "desired_emotions",
+                "desired_experiences",
+                "desired_experience",
+                "target_emotion",
+                "target_mood",
+            ):
+                value = parsed_query.get(key)
+
+                if isinstance(value, list):
+                    text_parts.extend(
+                        str(item).strip()
+                        for item in value
+                        if item and str(item).strip()
+                    )
+                elif value and not isinstance(value, dict):
+                    text_parts.append(str(value).strip())
+
+        else:
+            # Other request types retain the original query context.
+            text_parts.append(user_query.strip())
+
+            for key in (
+                "current_emotion",
+                "current_emotions",
+                "current_mood",
+                "desired_emotions",
+                "desired_experiences",
+                "desired_experience",
+                "target_emotion",
+                "target_mood",
+            ):
+                value = parsed_query.get(key)
+
+                if isinstance(value, list):
+                    text_parts.extend(
+                        str(item) for item in value if item
+                    )
+                elif value:
+                    text_parts.append(str(value))
+
+            recommendation_tags = mapping.get(
+                "recommendation_tags", []
+            )
+
+            if isinstance(recommendation_tags, list):
+                text_parts.extend(
+                    str(tag) for tag in recommendation_tags if tag
+                )
+
+    else:
+        text_parts.append(user_query.strip())
+
+    # Remove duplicates while preserving order.
     text_parts = list(dict.fromkeys(text_parts))
 
     combined_text = " ".join(text_parts)
 
+    # Safe fallback if no desired tags were extracted.
+    if not combined_text.strip():
+        combined_text = user_query.strip()
+
+    logger.info("Generating query embedding for %s", combined_text)
+
     return generate_embedding(combined_text)
+
 
 
 # --------------------------------------------------

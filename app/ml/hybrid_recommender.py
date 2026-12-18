@@ -12,6 +12,7 @@ Supports SQLAlchemy Movie objects and dictionaries.
 
 import logging
 import math
+import time
 from collections.abc import Mapping
 from numbers import Real
 
@@ -248,9 +249,17 @@ class HybridMovieRecommender:
 
         # TF-IDF retrieval
         if self.tfidf_index is not None:
+            tfidf_started = time.perf_counter()
+
             tfidf_results = self.tfidf_index.search(
                 query,
                 limit=limit,
+            )
+
+            logger.info(
+                "hybrid_tfidf_search_ms=%.2f | results=%s",
+                (time.perf_counter() - tfidf_started) * 1000,
+                len(tfidf_results or []),
             )
 
             for result in tfidf_results or []:
@@ -287,9 +296,17 @@ class HybridMovieRecommender:
                     query_vector = None
 
                 if _has_nonzero_vector(query_vector):
+                    knn_started = time.perf_counter()
+
                     knn_results = self.knn_index.search(
                         query_vector,
                         limit=limit,
+                    )
+
+                    logger.info(
+                        "hybrid_knn_search_ms=%.2f | results=%s",
+                        (time.perf_counter() - knn_started) * 1000,
+                        len(knn_results or []),
                     )
 
                     for result in knn_results or []:
@@ -443,6 +460,8 @@ class HybridMovieRecommender:
     ):
         """Generate ranked hybrid movie recommendations."""
 
+        recommendation_started = time.perf_counter()
+
         if not isinstance(query, str) or not query.strip():
             return []
 
@@ -483,7 +502,15 @@ class HybridMovieRecommender:
         if not candidates:
             return []
 
+        scoring_started = time.perf_counter()
+
         candidates = self._calculate_hybrid_scores(candidates)
+
+        logger.info(
+            "hybrid_score_calculation_ms=%.2f | candidates=%s",
+            (time.perf_counter() - scoring_started) * 1000,
+            len(candidates),
+        )
 
         if excluded:
             candidates = [
@@ -500,7 +527,7 @@ class HybridMovieRecommender:
             reverse=True,
         )
 
-        return [
+        results = [
             {
                 "movie": item["movie"],
                 "hybrid_score": item["hybrid_score"],
@@ -510,6 +537,15 @@ class HybridMovieRecommender:
             }
             for item in candidates[:limit]
         ]
+
+        logger.info(
+            "hybrid_recommend_total_ms=%.2f | candidates=%s | returned=%s",
+            (time.perf_counter() - recommendation_started) * 1000,
+            len(candidates),
+            len(results),
+        )
+
+        return results
 
     # --------------------------------------------------
     # INDEX STATISTICS

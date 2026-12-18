@@ -14,6 +14,8 @@ Connects:
 
 import logging
 import re
+import time
+from functools import wraps
 
 from app.chatbot.query_parser import (
     parse_user_query,
@@ -47,6 +49,24 @@ from app.services.movie_query_service import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def log_chat_duration(function):
+    """Log total chatbot request duration without changing its behaviour."""
+
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return function(*args, **kwargs)
+        finally:
+            logger.info(
+                "PERF total_chat_request_ms=%.2f",
+                (time.perf_counter() - started) * 1000,
+            )
+
+    return wrapper
+
 
 
 # --------------------------------------------------
@@ -898,6 +918,7 @@ def _process_recommendation_request(
 # MAIN CHATBOT CONTROLLER
 # --------------------------------------------------
 
+@log_chat_duration
 def process_chat_message(
     user_message,
     conversation_context=None,

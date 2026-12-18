@@ -445,6 +445,12 @@ def get_movie_details(db, title):
         .filter(
             func.lower(Movie.title) == search_title.lower()
         )
+        .order_by(
+            Movie.vote_count.desc().nullslast(),
+            Movie.rating.desc().nullslast(),
+            Movie.release_year.desc().nullslast(),
+            Movie.id.asc(),
+        )
         .first()
     )
 

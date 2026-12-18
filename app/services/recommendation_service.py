@@ -12,6 +12,7 @@ Pipeline:
 """
 
 import logging
+import time
 from difflib import SequenceMatcher
 
 from app.services.retrieval_service import (
@@ -258,6 +259,7 @@ def prepare_ranked_recommendations(ranked_movies, limit=None):
     accepted_movies = []
     seen_ids = set()
     seen_identities = set()
+    duplicate_count = 0
 
     if limit is not None and (
         isinstance(limit, bool)
@@ -294,15 +296,18 @@ def prepare_ranked_recommendations(ranked_movies, limit=None):
         identity = get_movie_identity(movie)
 
         if movie_id is not None and movie_id in seen_ids:
+            duplicate_count += 1
             continue
 
         if identity is not None and identity in seen_identities:
+            duplicate_count += 1
             continue
 
         if any(
             _same_missing_year_movie(movie, accepted)
             for accepted in accepted_movies
         ):
+            duplicate_count += 1
             continue
 
         movie_details["recommendation_score"] = item.get(
@@ -327,12 +332,10 @@ def prepare_ranked_recommendations(ranked_movies, limit=None):
         if limit is not None and len(recommendations) >= limit:
             break
 
-    removed = len(ranked_movies) - len(recommendations)
-
-    if removed:
+    if duplicate_count:
         logger.info(
             "Removed %s duplicate ranked movie records.",
-            removed,
+            duplicate_count,
         )
 
     return recommendations
@@ -491,6 +494,7 @@ def get_recommendations(
     # STEP 2: HARD CONSTRAINT FILTERING
     # ----------------------------------------------
 
+    filter_start = time.perf_counter()
     filtered_movies = apply_movie_filters(
         movies=retrieved_movies,
         parsed_query=preferences,
@@ -502,6 +506,8 @@ def get_recommendations(
         )
         filtered_movies = []
 
+    filter_ms = (time.perf_counter() - filter_start) * 1000
+    logger.info("PERF movie_filter_ms=%.2f", filter_ms)
     total_filtered = len(filtered_movies)
 
     logger.info(
@@ -526,20 +532,28 @@ def get_recommendations(
     # STEP 3: EMOTION-AWARE RANKING
     # ----------------------------------------------
 
+    ranking_start = time.perf_counter()
     ranked_movies = rank_movies(
         movies=filtered_movies,
         parsed_query=preferences,
-        top_k=len(filtered_movies),
+        top_k=limit,
     )
+
+    ranking_ms = (time.perf_counter() - ranking_start) * 1000
+    logger.info("PERF movie_ranking_ms=%.2f", ranking_ms)
 
     # ----------------------------------------------
     # STEP 4: PREPARE MOVIE RECORDS
     # ----------------------------------------------
 
+    preparation_start = time.perf_counter()
     recommendations = prepare_ranked_recommendations(
         ranked_movies,
         limit=limit,
     )
+
+    preparation_ms = (time.perf_counter() - preparation_start) * 1000
+    logger.info("PERF recommendation_preparation_ms=%.2f", preparation_ms)
 
     logger.info(
         "Recommendation pipeline completed. "

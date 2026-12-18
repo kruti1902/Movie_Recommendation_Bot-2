@@ -15,7 +15,10 @@ from typing import Any, Dict, List, Optional
 import re
 import logging
 
-from app.emotion.emotion_extractor import extract_emotion_and_intent
+from app.emotion.emotion_extractor import (
+    extract_emotion_and_intent,
+    _is_negated_preference,
+)
 from app.emotion.emotion_classifier import classify_emotion_request
 from app.emotion.mood_strategy import build_mood_strategy
 from app.emotion.emotion_mapper import map_user_preferences
@@ -948,7 +951,10 @@ def extract_structured_constraints(
     detected_genres = [
         genre
         for genre, pattern in genre_patterns.items()
-        if re.search(pattern, message)
+        if (
+            re.search(pattern, message)
+            and not _is_negated_preference(message, pattern)
+        )
     ]
 
     if detected_genres:
@@ -1490,6 +1496,18 @@ def parse_user_query(
         extracted_data = {}
 
     extracted_data = dict(extracted_data)
+
+    # Validate Gemini ending preferences against the user's actual wording.
+    explicit_ending = re.search(
+        r"\\b(?:happy|positive|feel[- ]good|sad|tragic|unhappy|"
+        r"bittersweet|hopeful|open|good)\\s+ending\\b",
+        user_message,
+        re.IGNORECASE,
+    )
+
+    if not explicit_ending:
+        extracted_data["ending_preference"] = None
+        extracted_data["is_happy_ending"] = None
 
     # STEP 2: DETERMINISTIC CONSTRAINT EXTRACTION
     deterministic_constraints = extract_structured_constraints(

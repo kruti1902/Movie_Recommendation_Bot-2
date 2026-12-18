@@ -10,8 +10,9 @@ themes and emotional metadata.
 import logging
 from collections.abc import Mapping
 
+import numpy as np
+
 from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
 
 
 logger = logging.getLogger(__name__)
@@ -177,9 +178,8 @@ class TfidfMovieIndex:
 
     def search(self, query, limit=20, min_score=0.0):
         """
-        Find movies matching a natural-language query.
-
-        Returns dictionaries containing movie and tfidf_score.
+        Find movies matching a natural-language query
+        using sparse cosine similarity.
         """
 
         if not self.is_fitted or self.matrix is None:
@@ -215,29 +215,49 @@ class TfidfMovieIndex:
         if query_vector.nnz == 0:
             return []
 
-        scores = cosine_similarity(
-            query_vector,
-            self.matrix,
-        ).ravel()
+        # Sparse dot product equals cosine similarity
+        # because TF-IDF vectors are L2-normalized.
+        similarities = (
+            query_vector @ self.matrix.T
+        ).tocsr()
 
-        ranked_indices = scores.argsort()[::-1]
+        candidate_indices = similarities.indices
+        candidate_scores = similarities.data
+
+        if len(candidate_scores) == 0:
+            return []
+
+        candidate_count = min(
+            limit,
+            len(candidate_scores),
+        )
+
+        if candidate_count < len(candidate_scores):
+            selected = np.argpartition(
+                candidate_scores,
+                -candidate_count,
+            )[-candidate_count:]
+        else:
+            selected = np.arange(len(candidate_scores))
+
+        ranked_positions = selected[
+            np.argsort(candidate_scores[selected])[::-1]
+        ]
 
         results = []
 
-        for index in ranked_indices:
-
-            score = float(scores[index])
+        for position in ranked_positions:
+            score = float(candidate_scores[position])
 
             if score < min_score:
                 continue
 
+            movie_index = int(candidate_indices[position])
+
             results.append({
-                "movie": self.movies[index],
+                "movie": self.movies[movie_index],
                 "tfidf_score": score,
             })
-
-            if len(results) >= limit:
-                break
 
         return results
 

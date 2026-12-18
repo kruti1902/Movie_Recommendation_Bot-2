@@ -361,6 +361,7 @@ class FakeHybridEngine:
         self.fail_recommend = fail_recommend
         self.fitted_movies = None
         self.excluded_ids = set()
+        self.received_query = None
 
     def fit(self, movies):
         if self.fail_fit:
@@ -375,6 +376,8 @@ class FakeHybridEngine:
         semantic_results,
         exclude_ids=None,
     ):
+        self.received_query = query
+
         if self.fail_recommend:
             raise RuntimeError("Hybrid recommendation failed")
 
@@ -768,3 +771,47 @@ def test_merge_movie_candidates_respects_requested_limit():
 
     assert len(results) == 2
     assert [movie.id for movie in results] == [1, 3]
+
+
+def test_orchestration_passes_desired_tags_to_hybrid_query(monkeypatch):
+    movie = make_movie(1, "Barfi!")
+
+    engine = install_retrieval_mocks(
+        monkeypatch,
+        semantic_movies=[movie],
+        embedding=[0.1] * 384,
+    )
+
+    parsed_query = {
+        "emotion_mapping": {
+            "current_emotion": {
+                "movie_tags": ["sad", "melancholic"],
+            },
+            "desired_emotions": [
+                {"movie_tags": ["uplifting", "wholesome"]},
+            ],
+            "desired_experiences": [
+                {"movie_tags": ["feel_good", "comforting"]},
+            ],
+            "recommendation_tags": [
+                "uplifting",
+                "wholesome",
+                "feel_good",
+                "comforting",
+            ],
+        },
+    }
+
+    retrieval.retrieve_movies_for_query(
+        "I want to feel happy",
+        parsed_query=parsed_query,
+        limit=5,
+    )
+
+    assert "I want to feel happy" in engine.received_query
+    assert "uplifting" in engine.received_query
+    assert "wholesome" in engine.received_query
+    assert "feel_good" in engine.received_query
+    assert "comforting" in engine.received_query
+    assert "melancholic" not in engine.received_query
+    assert "sad" not in engine.received_query

@@ -11,6 +11,7 @@ user's current emotional state.
 """
 
 import logging
+import re
 from math import isfinite, log1p
 
 
@@ -230,33 +231,91 @@ EXPERIENCE_ALIASES = {
 }
 
 
+SEVERE_NEGATIVE_TERMS = {
+    "rape",
+    "pedophilia",
+    "pedophile",
+    "sexual assault",
+    "child abuse",
+    "stalker",
+    "stalking",
+    "sexual violence",
+    "domestic abuse",
+    "torture",
+}
+
+STRONG_CONFLICT_EXPERIENCES = {
+    "revenge_driven",
+    "tragic",
+    "heartbreaking",
+    "tearjerker",
+    "dark",
+    "disturbing",
+    "bleak",
+}
+
+
+def has_severe_negative_content(movie):
+    """Detect explicit severe themes in movie metadata."""
+
+    fields = [
+        get_first_movie_value(movie, "keywords"),
+        get_first_movie_value(movie, "overview"),
+        get_first_movie_value(movie, "storyline"),
+    ]
+
+    text = " ".join(
+        " ".join(value) if isinstance(value, (list, tuple, set))
+        else str(value or "")
+        for value in fields
+    ).lower()
+
+    for term in SEVERE_NEGATIVE_TERMS:
+        pattern = r"(?<!\w)" + re.escape(term) + r"(?!\w)"
+        if re.search(pattern, text):
+            return True
+
+    return False
+
+
 def calculate_experience_score(movie, preferences):
-    """Score how closely experiences match the user's request."""
+    """Score desired experiences and penalize explicit conflicts."""
 
     desired = get_desired_experiences(preferences)
 
     if not desired:
         return 0.5
 
-    actual = set(
-        get_movie_list(movie, "emotional_experiences")
-    )
+    actual = set(get_movie_list(movie, "emotional_experiences"))
 
     if not actual:
-        return 0.5
+        score = 0.5
+    else:
+        matches = 0
 
-    matches = 0
+        for experience in desired:
+            accepted = EXPERIENCE_ALIASES.get(
+                experience, {experience}
+            )
+            if accepted.intersection(actual):
+                matches += 1
 
-    for experience in desired:
-        accepted = EXPERIENCE_ALIASES.get(
-            experience,
-            {experience},
-        )
+        score = matches / len(desired)
 
-        if accepted.intersection(actual):
-            matches += 1
+    if (
+        get_emotion_direction(preferences) == "CHANGE"
+        and "feel_good" in desired
+    ):
+        if actual.intersection(STRONG_CONFLICT_EXPERIENCES):
+            score -= 0.50
 
-    return min(matches / len(desired), 1.0)
+        if "bittersweet" in actual:
+            score -= 0.10
+
+        if has_severe_negative_content(movie):
+            score = 0.0
+
+    return max(0.0, min(score, 1.0))
 
 
 # =====================================================
@@ -860,18 +919,36 @@ def calculate_movie_score(movie, parsed_query=None):
     if not normalize_list(preferences.get("story_preferences")):
         active_weights.pop("story", None)
 
-    # Missing emotional metadata is neutral.
-    # Remove unavailable emotional components from this movie's
-    # weighted calculation instead of treating them as matches.
+    # For explicit mood-change requests, missing emotional evidence
+    # must not cause the emotional weights to be redistributed.
+    # Give missing evidence a conservative score instead.
+    is_mood_change = (
+        get_emotion_direction(preferences) == "CHANGE"
+    )
 
-    if not get_movie_list(movie, "emotional_experiences"):
-        active_weights.pop("experience", None)
+    has_experience_tags = bool(
+        get_movie_list(movie, "emotional_experiences")
+    )
 
-    if not (
+    has_emotion_tags = bool(
         get_movie_list(movie, "primary_emotions")
         or get_movie_list(movie, "secondary_emotions")
-    ):
-        active_weights.pop("emotion", None)
+    )
+
+    if not has_experience_tags:
+        if (
+            is_mood_change
+            and get_desired_experiences(preferences)
+        ):
+            scores["experience"] = 0.20
+        else:
+            active_weights.pop("experience", None)
+
+    if not has_emotion_tags:
+        if is_mood_change and get_desired_emotions(preferences):
+            scores["emotion"] = 0.20
+        else:
+            active_weights.pop("emotion", None)
 
     total_weight = sum(active_weights.values())
 
@@ -883,6 +960,41 @@ def calculate_movie_score(movie, parsed_query=None):
             scores[key] * weight
             for key, weight in active_weights.items()
         ) / total_weight
+
+    # Apply additional evidence and conflict checks only to
+    # explicit mood-change recommendations.
+    if is_mood_change:
+        desired_experiences = get_desired_experiences(preferences)
+        desired_emotions = get_desired_emotions(preferences)
+
+        if desired_experiences or desired_emotions:
+            evidence_count = (
+                int(has_experience_tags)
+                + int(has_emotion_tags)
+            )
+
+            # Keep incomplete records as fallbacks, but prevent
+            # unsupported movies from dominating mood recommendations.
+            if evidence_count == 0:
+                final_score = min(final_score, 0.30)
+            elif evidence_count == 1:
+                final_score = min(final_score, 0.45)
+
+        if "feel_good" in desired_experiences and has_experience_tags:
+            actual_experiences = set(
+                get_movie_list(movie, "emotional_experiences")
+            )
+
+            if actual_experiences.intersection(
+                STRONG_CONFLICT_EXPERIENCES
+            ):
+                final_score *= 0.75
+
+        if (
+            "feel_good" in desired_experiences
+            and has_severe_negative_content(movie)
+        ):
+            final_score = 0.0
 
     return {
         "final_score": round(final_score, 4),
@@ -993,6 +1105,38 @@ def diversify_ranked_movies(ranked_movies, top_k, diversity_weight=0.20):
     return selected
 
 
+def _matches_mood_change_request(movie, preferences):
+    """Check whether movie metadata matches the requested mood change."""
+
+    desired_experiences = get_desired_experiences(preferences)
+    desired_emotions = get_desired_emotions(preferences)
+
+    actual_experiences = set(
+        get_movie_list(movie, "emotional_experiences")
+    )
+
+    actual_emotions = set(
+        get_movie_list(movie, "primary_emotions")
+        + get_movie_list(movie, "secondary_emotions")
+    )
+
+    experience_match = any(
+        EXPERIENCE_ALIASES.get(item, {item}).intersection(
+            actual_experiences
+        )
+        for item in desired_experiences
+    )
+
+    emotion_match = any(
+        EMOTION_ALIASES.get(item, {item}).intersection(
+            actual_emotions
+        )
+        for item in desired_emotions
+    )
+
+    return experience_match or emotion_match
+
+
 def rank_movies(
     movies,
     parsed_query=None,
@@ -1027,6 +1171,26 @@ def rank_movies(
         key=lambda item: item["score"],
         reverse=True,
     )
+
+    # For explicit mood-change requests, retain only movies
+    # whose emotional metadata matches the requested outcome.
+    if (
+        get_emotion_direction(parsed_query or {}) == "CHANGE"
+        and (
+            get_desired_experiences(parsed_query or {})
+            or get_desired_emotions(parsed_query or {})
+        )
+    ):
+        ranked_movies = [
+            item for item in ranked_movies
+            if (
+                item["score"] > 0
+                and _matches_mood_change_request(
+                    item["movie"],
+                    parsed_query,
+                )
+            )
+        ]
 
     logger.info(
         "Ranked %s movies; returning top %s.",
