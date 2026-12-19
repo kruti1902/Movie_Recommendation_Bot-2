@@ -1203,7 +1203,10 @@ def extract_emotion_locally(
             ("nostalgic",),
         ),
         (
-            r"\b(emotionally intense|intense emotional)\b",
+            r"\b(emotional movies?|emotional films?|very emotional|"
+            r"something emotional|emotionally intense|intense emotional|"
+            r"deeply moving|powerful emotional|emotionally powerful|"
+            r"emotional storytelling|emotionally strong)\b",
             ("emotionally_intense",),
         ),
         (
@@ -1722,96 +1725,28 @@ def extract_emotion_and_intent(
     conversation_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Main hybrid extraction function.
-
-    Gemini:
-        Understands natural language, emotion and intent.
-
-    Python:
-        Validates AI output and provides local fallback.
+    Use deterministic local extraction for normal queries.
+    Gemini is not called for every recommendation request.
     """
 
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("User message cannot be empty.")
 
-    extraction_started = time.perf_counter()
-    cleaned_message = user_message.strip()
+    started = time.perf_counter()
 
-    prompt_started = time.perf_counter()
-    prompt = build_extraction_prompt(
-        user_message=cleaned_message,
+    result = extract_emotion_locally(
+        user_message=user_message.strip(),
         conversation_context=conversation_context,
     )
+
     logger.info(
-        "PERF extraction_prompt_ms=%.2f",
-        (time.perf_counter() - prompt_started) * 1000,
+        "PERF local_extraction_ms=%.2f",
+        (time.perf_counter() - started) * 1000,
     )
 
-    try:
-        gemini_started = time.perf_counter()
-        gemini_response = generate_response(prompt)
-        logger.info(
-            "PERF gemini_api_ms=%.2f",
-            (time.perf_counter() - gemini_started) * 1000,
-        )
-
-        validation_started = time.perf_counter()
-        extracted_data = parse_gemini_json(
-            gemini_response
-        )
-
-        validated_data = validate_extraction(
-            extracted_data
-        )
-
-        logger.info(
-            "PERF gemini_parse_validation_ms=%.2f",
-            (time.perf_counter() - validation_started) * 1000,
-        )
-
-        logger.info(
-            "Gemini extraction successful. Intent: %s, Confidence: %.2f",
-            validated_data["intent"],
-            validated_data["confidence"],
-        )
-
-        logger.info(
-            "PERF total_extraction_ms=%.2f",
-            (time.perf_counter() - extraction_started) * 1000,
-        )
-        return validated_data
-
-    except Exception as error:
-
-        logger.warning(
-            "Gemini emotion extraction failed. "
-            "Using local Python fallback. Error: %s",
-            error,
-        )
-
-        fallback_started = time.perf_counter()
-        fallback_result = extract_emotion_locally(
-            user_message=cleaned_message,
-            conversation_context=conversation_context,
-        )
-
-        logger.info(
-            "PERF local_fallback_ms=%.2f",
-            (time.perf_counter() - fallback_started) * 1000,
-        )
-        logger.info(
-            "Local extraction completed. Intent: %s",
-            fallback_result["intent"],
-        )
-
-        logger.info(
-            "PERF total_extraction_ms=%.2f",
-            (time.perf_counter() - extraction_started) * 1000,
-        )
-        return fallback_result
+    return result
 
 
-# ============================================================
 # 10. SIMPLE ALIAS
 # ============================================================
 

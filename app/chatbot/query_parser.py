@@ -397,6 +397,8 @@ def detect_desired_experiences(user_message: str) -> List[str]:
             r"\bmake me cry\b",
             r"\bmovies? that make me cry\b",
             r"\bi need a good cry\b",
+            r"\bemotional\s+(?:(?:hindi|english|tamil|telugu|malayalam|bengali|marathi|french|spanish|german|japanese|korean|chinese)\s+)?(?:movies?|films?)\b",
+            r"\bemotional films?\b",
             r"\bsomething emotional\b",
             r"\bvery emotional movies?\b",
             r"\bheart[- ]?touching movies?\b",
@@ -1453,6 +1455,49 @@ def detect_ambiguous_single_word_query(message: str):
 
 
 # ============================================================
+
+
+def detect_requested_count(user_message: str):
+    """Extract an explicitly requested movie count."""
+
+    if not isinstance(user_message, str):
+        return None
+
+    message = user_message.lower().strip()
+
+    words = {
+        "one": 1, "two": 2, "three": 3, "four": 4,
+        "five": 5, "six": 6, "seven": 7, "eight": 8,
+        "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+        "thirteen": 13, "fourteen": 14, "fifteen": 15,
+        "sixteen": 16, "seventeen": 17, "eighteen": 18,
+        "nineteen": 19, "twenty": 20,
+    }
+
+    token = r"(?:\d{1,3}|" + "|".join(words) + r")"
+
+    patterns = [
+        rf"\b(?:top|best)\s+(?P<count>{token})\b",
+        rf"\b(?:give|show|recommend|suggest|find)\s+"
+        rf"(?:me\s+)?(?P<count>{token})\b",
+        rf"\b(?P<count>{token})\b"
+        rf"(?:\s+[\w-]+){{0,3}}\s+"
+        rf"\b(?:movies?|films?|recommendations?)\b",
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, message)
+
+        if match:
+            value = match.group("count")
+            count = int(value) if value.isdigit() else words[value]
+
+            if 1 <= count <= 100:
+                return count
+
+    return None
+
+
 # 5. PARSE USER QUERY
 # ============================================================
 
@@ -1765,6 +1810,7 @@ def parse_user_query(
 
     query.update({
         "intent": intent,
+        "requested_count": detect_requested_count(user_message),
         "request_type": request_type,
 
         "current_emotion": extracted_data.get("current_emotion"),
