@@ -19,7 +19,7 @@ class Settings(BaseSettings):
 
     # Application
     APP_NAME: str = "FeelFlix"
-    DEBUG: bool = True
+    DEBUG: bool = False
 
     # Gemini API
     GEMINI_API_KEY: str = ""
@@ -29,9 +29,7 @@ class Settings(BaseSettings):
     TMDB_API_KEY: str = ""
 
     # PostgreSQL
-    DATABASE_URL: str = (
-        "postgresql+psycopg://varniva@localhost:5432/feel_flix"
-    )
+    DATABASE_URL: str
 
     # Sentence Transformer
     EMBEDDING_MODEL: str = (

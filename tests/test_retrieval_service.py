@@ -815,3 +815,48 @@ def test_orchestration_passes_desired_tags_to_hybrid_query(monkeypatch):
     assert "comforting" in engine.received_query
     assert "melancholic" not in engine.received_query
     assert "sad" not in engine.received_query
+
+
+def test_metadata_retrieval_continues_after_filtered_batch(monkeypatch):
+    movies = [
+        {
+            "id": i,
+            "title": f"Movie {i}",
+            "release_year": 2020,
+            "language": "en",
+            "genres": ["drama"],
+        }
+        for i in range(1, 151)
+    ]
+
+    # Only a movie in the second database batch matches.
+    movies[119]["genres"] = ["comedy"]
+
+    fake_db = FakeDB(movies)
+    install_fake_db(monkeypatch, fake_db)
+
+    monkeypatch.setattr(
+        "app.services.movie_query_service.apply_list_filters",
+        lambda batch, filters: [
+            movie for movie in batch
+            if "comedy" in movie["genres"]
+        ],
+    )
+
+    results = retrieval.retrieve_movies_by_metadata(
+        parsed_query={"genres": ["comedy"]},
+        limit=1,
+    )
+
+    assert len(results) == 1
+    assert results[0]["id"] == 120
+
+    offsets = [
+        value
+        for name, value in fake_db.query_object.calls
+        if name == "offset"
+    ]
+
+    assert offsets == [0, 100]
+    assert fake_db.closed is True
+

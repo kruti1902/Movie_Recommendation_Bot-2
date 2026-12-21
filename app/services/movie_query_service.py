@@ -509,11 +509,28 @@ def matches_list_filter(movie, field, requested_values):
     if not requested:
         return True
 
+    if field == "genres":
+        requested_genres = set()
+
+        for value in requested:
+            requested_genres.update(
+                extract_individual_genres(value)
+            )
+
+        movie_genres = extract_individual_genres(
+            get_movie_field(movie, field)
+        )
+
+        if not requested_genres or not movie_genres:
+            return False
+
+        # All explicitly requested genres must be present.
+        return requested_genres.issubset(movie_genres)
+
     movie_values = normalize_list(
         get_movie_field(movie, field)
     )
 
-    # Do not claim that missing metadata matches a filter.
     if not movie_values:
         return False
 
@@ -524,6 +541,7 @@ def matches_list_filter(movie, field, requested_values):
         for requested_value in requested
         for movie_value in movie_values
     )
+
 
 
 def apply_list_filters(movies, filters):

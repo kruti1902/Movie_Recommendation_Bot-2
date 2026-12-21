@@ -979,22 +979,22 @@ def extract_structured_constraints(
     else:
         rating_patterns = [
             (
-                r"(?:rating|rated)\s*(?:above|over|greater than|more than|>)\s*(\d+(?:\.\d+)?)",
+                r"(?:(?:rating|rated)\s*)?(?:above|over|greater than|more than|>)\s*(\d+(?:\.\d+)?)",
                 "min_rating",
                 "strict",
             ),
             (
-                r"(?:rating|rated)\s*(?:at least|minimum|min(?:imum)?\.?|>=)\s*(\d+(?:\.\d+)?)",
+                r"(?:(?:rating|rated)\s*)?(?:at least|minimum|min(?:imum)?\.?|>=)\s*(\d+(?:\.\d+)?)",
                 "min_rating",
                 "inclusive",
             ),
             (
-                r"(?:rating|rated)\s*(?:below|under|less than|<)\s*(\d+(?:\.\d+)?)",
+                r"(?:(?:rating|rated)\s*)?(?:below|under|less than|<)\s*(\d+(?:\.\d+)?)",
                 "max_rating",
                 "strict",
             ),
             (
-                r"(?:rating|rated)\s*(?:at most|maximum|max(?:imum)?\.?|<=)\s*(\d+(?:\.\d+)?)",
+                r"(?:(?:rating|rated)\s*)?(?:at most|maximum|max(?:imum)?\.?|<=)\s*(\d+(?:\.\d+)?)",
                 "max_rating",
                 "inclusive",
             ),
@@ -1014,37 +1014,64 @@ def extract_structured_constraints(
                     )
 
                 result[field] = value
-                break
 
     # RUNTIME
     runtime_units = r"(hours?|hrs?|h|minutes?|mins?|min)"
 
-    runtime_max = re.search(
-        rf"(?:under|below|less than|shorter than|maximum|max(?:imum)?|at most|<)\s*"
-        rf"(\d+(?:\.\d+)?)\s*{runtime_units}",
-        message,
-    )
+    def convert_runtime(amount, unit):
+        amount = float(amount)
 
-    runtime_min = re.search(
-        rf"(?:over|above|more than|longer than|at least|minimum|min(?:imum)?\.?|>)\s*"
-        rf"(\d+(?:\.\d+)?)\s*{runtime_units}",
-        message,
-    )
-
-    def convert_runtime(match):
-        amount = float(match.group(1))
-        unit = match.group(2)
-
-        if unit.startswith(("h", "hr")):
+        if unit and unit.startswith(("h", "hr")):
             amount *= 60
 
         return int(amount) if amount.is_integer() else amount
 
-    if runtime_max:
-        result["max_runtime"] = convert_runtime(runtime_max)
+    # Extract ranges first: between 90 and 130 minutes.
+    runtime_range = re.search(
+        rf"\b(?:between|from)\s*"
+        rf"(\d+(?:\.\d+)?)\s*({runtime_units})?\s*"
+        rf"(?:and|to|-)\s*"
+        rf"(\d+(?:\.\d+)?)\s*({runtime_units})\b",
+        message,
+    )
 
-    elif runtime_min:
-        result["min_runtime"] = convert_runtime(runtime_min)
+    if runtime_range:
+        first = convert_runtime(
+            runtime_range.group(1),
+            runtime_range.group(3) or runtime_range.group(5),
+        )
+        second = convert_runtime(
+            runtime_range.group(4),
+            runtime_range.group(5),
+        )
+
+        result["min_runtime"] = min(first, second)
+        result["max_runtime"] = max(first, second)
+
+    else:
+        runtime_max = re.search(
+            rf"(?:under|below|less than|shorter than|maximum|max(?:imum)?|at most|<)\s*"
+            rf"(\d+(?:\.\d+)?)\s*{runtime_units}",
+            message,
+        )
+
+        runtime_min = re.search(
+            rf"(?:over|above|more than|longer than|at least|minimum|min(?:imum)?\.?|>)\s*"
+            rf"(\d+(?:\.\d+)?)\s*{runtime_units}",
+            message,
+        )
+
+        if runtime_max:
+            result["max_runtime"] = convert_runtime(
+                runtime_max.group(1),
+                runtime_max.group(2),
+            )
+
+        if runtime_min:
+            result["min_runtime"] = convert_runtime(
+                runtime_min.group(1),
+                runtime_min.group(2),
+            )
 
     # YEAR RANGE
     year_range = re.search(
@@ -1847,6 +1874,8 @@ def parse_user_query(
         "duration_preference": extracted_data.get(
             "duration_preference"
         ),
+
+        "intensity": extracted_data.get("intensity"),
 
         "release_year": extracted_data.get("release_year"),
         "min_year": extracted_data.get("min_year"),

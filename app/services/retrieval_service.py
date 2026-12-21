@@ -593,6 +593,7 @@ def retrieve_movies_by_metadata(
             "emotional_experiences",
             "mood_tags",
             "themes",
+            "streaming_providers",
         )
 
         filters = {}
@@ -628,7 +629,10 @@ def retrieve_movies_by_metadata(
             if not batch:
                 break
 
-            offset += len(batch)
+            # Preserve the original database batch size.
+            # Filtering must not affect pagination decisions.
+            fetched_batch_size = len(batch)
+            offset += fetched_batch_size
 
             if filters:
                 batch = apply_list_filters(batch, filters)
@@ -647,7 +651,8 @@ def retrieve_movies_by_metadata(
                     results = results[:limit]
                     break
 
-            if len(batch) < batch_size:
+            # Stop only when PostgreSQL returned a partial batch.
+            if fetched_batch_size < batch_size:
                 break
 
         logger.info(

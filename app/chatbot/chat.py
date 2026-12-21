@@ -794,11 +794,15 @@ def _process_recommendation_request(
     user_message,
     parsed_query,
     conversation_context=None,
+    limit=10,
 ):
     """Retrieve, filter, rank and explain recommendations."""
 
     # Default count
-    requested_limit = 10
+    requested_limit = (
+        limit if isinstance(limit, int) and not isinstance(limit, bool)
+        and 1 <= limit <= 100 else 10
+    )
 
     # First, check whether the parser already extracted a count.
     if isinstance(parsed_query, dict):
@@ -923,6 +927,7 @@ def process_chat_message(
     user_message,
     conversation_context=None,
     selected_filters=None,
+    limit=10,
 ):
     """Process a user message through the FeelFlix chatbot."""
 
@@ -1180,6 +1185,7 @@ def process_chat_message(
                     user_message=user_message,
                     parsed_query=parsed_query,
                     conversation_context=conversation_context,
+                    limit=limit,
                 )
 
                 conversation_context = result.get(

@@ -986,7 +986,7 @@ if user_input:
                         conversation_context=(
                             st.session_state.conversation_context
                         ),
-                        limit=5,
+                        limit=10,
                         selected_filters=selected_filters,
                     )
 

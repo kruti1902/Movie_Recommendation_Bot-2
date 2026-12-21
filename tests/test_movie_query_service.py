@@ -267,3 +267,25 @@ def test_keyset_condition_ascending_after_null_cursor():
     assert "movies.release_year IS NULL" in sql
     assert "movies.id > 1200" in sql
     assert "movies.release_year >" not in sql
+
+
+@pytest.mark.parametrize(
+    "database_genres, requested_genres, expected",
+    [
+        (["Adventure Family Fantasy"], ["Fantasy"], True),
+        (["Action Drama Romance"], ["Action", "Romance"], True),
+        (["Action Drama"], ["Action", "Romance"], False),
+        (["Science Fiction Thriller"], ["Sci-Fi"], True),
+        (["Horror Thriller"], ["Comedy"], False),
+    ],
+)
+def test_genre_matching(database_genres, requested_genres, expected):
+    movie = make_movie(999, genres=database_genres)
+
+    result = service.matches_list_filter(
+        movie,
+        "genres",
+        requested_genres,
+    )
+
+    assert result is expected

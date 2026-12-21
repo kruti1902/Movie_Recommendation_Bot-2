@@ -193,7 +193,7 @@ def make_api_request(
 def send_chat_message(
     message,
     conversation_context=None,
-    limit=5,
+    limit=10,
     selected_filters=None,
     conversation_id=None,
 ):

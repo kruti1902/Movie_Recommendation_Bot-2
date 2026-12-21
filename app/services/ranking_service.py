@@ -1172,8 +1172,10 @@ def rank_movies(
         reverse=True,
     )
 
-    # For explicit mood-change requests, retain only movies
-    # whose emotional metadata matches the requested outcome.
+    # For mood-change requests:
+    # - Keep matching emotional metadata.
+    # - Allow untagged movies as lower-scored fallbacks.
+    # - Reject movies with explicitly conflicting emotional metadata.
     if (
         get_emotion_direction(parsed_query or {}) == "CHANGE"
         and (
@@ -1181,16 +1183,32 @@ def rank_movies(
             or get_desired_emotions(parsed_query or {})
         )
     ):
-        ranked_movies = [
-            item for item in ranked_movies
-            if (
-                item["score"] > 0
-                and _matches_mood_change_request(
-                    item["movie"],
-                    parsed_query,
-                )
+        filtered_movies = []
+
+        for item in ranked_movies:
+            movie = item["movie"]
+
+            experiences = get_movie_list(
+                movie, "emotional_experiences"
             )
-        ]
+            emotions = (
+                get_movie_list(movie, "primary_emotions")
+                + get_movie_list(movie, "secondary_emotions")
+            )
+
+            has_metadata = bool(experiences or emotions)
+
+            matches_request = _matches_mood_change_request(
+                movie, parsed_query
+            )
+
+            if item["score"] <= 0:
+                continue
+
+            if matches_request or not has_metadata:
+                filtered_movies.append(item)
+
+        ranked_movies = filtered_movies
 
     logger.info(
         "Ranked %s movies; returning top %s.",

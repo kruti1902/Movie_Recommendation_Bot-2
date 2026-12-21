@@ -98,9 +98,9 @@ class ChatRequest(BaseModel):
     selected_filters: Optional[Dict[str, Any]] = None
 
     limit: int = Field(
-        default=5,
+        default=10,
         ge=1,
-        le=20,
+        le=100,
     )
 
 
@@ -116,7 +116,7 @@ class RecommendationRequest(BaseModel):
     limit: int = Field(
         default=10,
         ge=1,
-        le=20,
+        le=100,
     )
 
     # Filters selected by the user in Streamlit.
@@ -311,6 +311,7 @@ def chat(request: ChatRequest):
             user_message=user_message,
             conversation_context=request.conversation_context,
             selected_filters=request.selected_filters or {},
+            limit=request.limit,
         )
 
         if not isinstance(result, dict):

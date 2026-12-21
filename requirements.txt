@@ -37,3 +37,7 @@ tenacity
 
 # Testing
 pytest
+
+# ML utilities used directly by TF-IDF and KNN
+scikit-learn
+scipy
