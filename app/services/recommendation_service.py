@@ -125,6 +125,7 @@ def get_applied_preferences(parsed_query):
         "max_rating",
         "min_runtime",
         "max_runtime",
+        "duration_preference",
         "content_rating",
         "themes",
         "keywords",

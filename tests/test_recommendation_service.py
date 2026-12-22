@@ -1,5 +1,6 @@
 from app.services.recommendation_service import (
     prepare_ranked_recommendations,
+    get_applied_preferences,
 )
 
 
@@ -156,3 +157,13 @@ def test_result_limit_does_not_count_unreturned_movies_as_duplicates(caplog):
     assert "Removed 3 duplicate ranked movie records." not in caplog.text
     assert "Removed 0 duplicate ranked movie records." not in caplog.text
 
+
+
+def test_applied_preferences_include_duration_preference():
+    preferences = get_applied_preferences({
+        "duration_preference": "short",
+        "max_runtime": 120,
+    })
+
+    assert preferences["duration_preference"] == "short"
+    assert preferences["max_runtime"] == 120
