@@ -786,6 +786,75 @@ def _generate_fallback_response(
     )
 
 
+def _generate_gemini_recommendation_fallback(
+    user_message,
+    parsed_query,
+    applied_preferences,
+):
+    """Generate labelled AI suggestions without bypassing hard filters."""
+
+    hard_filter_keys = {
+        "genres", "language", "original_language",
+        "story_preferences", "ending_preference",
+        "release_year", "min_year", "max_year",
+        "min_rating", "max_rating", "min_runtime",
+        "max_runtime", "duration_preference", "content_rating", "themes",
+        "keywords", "streaming_providers",
+        "is_happy_ending", "avoid",
+    }
+
+    filter_sources = (
+        parsed_query if isinstance(parsed_query, dict) else {},
+        applied_preferences if isinstance(applied_preferences, dict) else {},
+    )
+
+    active_hard_filters = {
+        key: value
+        for source in filter_sources
+        for key, value in source.items()
+        if key in hard_filter_keys
+        and value not in (None, "", [], {})
+        and not (
+            key == "ending_preference"
+            and str(value).strip().lower() == "any"
+        )
+    }
+
+    if active_hard_filters:
+        return (
+            "I couldn't find enough movies in the FeelFlix database "
+            "that match all your selected filters. I haven't bypassed "
+            "your preferences. Would you like to relax one or more "
+            "filters so I can search again?"
+        )
+
+    prompt = f"""
+You are FeelFlix, a movie recommendation assistant.
+
+The FeelFlix database did not contain enough relevant recommendations.
+
+User request: {user_message}
+Parsed preferences: {parsed_query}
+
+Suggest up to 5 relevant Bollywood or Hollywood movies.
+Include title, release year if known, and a short reason.
+Do not invent facts or claim these suggestions came from the database.
+Clearly label them as AI-generated and not database-verified.
+Keep the response concise.
+"""
+
+    response = generate_response(prompt)
+
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError("Gemini returned an empty fallback response.")
+
+    return (
+        "I couldn't find enough relevant matches in the FeelFlix database. "
+        "Here are AI-generated suggestions that haven't been verified "
+        "against the database:\n\n" + response.strip()
+    )
+
+
 # --------------------------------------------------
 # RECOMMENDATION PROCESSING
 # --------------------------------------------------
@@ -865,13 +934,21 @@ def _process_recommendation_request(
             "Recommendation service returned an invalid result."
         )
 
+    # Only a successfully completed database pipeline may use fallback.
+    if recommendation_result.get("success") is not True:
+        raise RuntimeError(
+            "Recommendation pipeline did not complete successfully."
+        )
+
     recommendations = recommendation_result.get(
         "recommendations",
         [],
     )
 
     if not isinstance(recommendations, list):
-        recommendations = []
+        raise RuntimeError(
+            "Recommendation pipeline returned an invalid movie list."
+        )
 
     logger.info(
         "Requested %s recommendations; retrieved %s.",
@@ -879,11 +956,25 @@ def _process_recommendation_request(
         len(recommendations),
     )
 
-    explanation = generate_recommendation_response(
-        user_query=user_message,
-        parsed_query=parsed_query,
-        recommendations=recommendations,
-    )
+    if not recommendations:
+        logger.info(
+            "Database pipeline succeeded but returned no recommendations. "
+            "Checking Gemini fallback eligibility."
+        )
+
+        explanation = _generate_gemini_recommendation_fallback(
+            user_message=user_message,
+            parsed_query=parsed_query,
+            applied_preferences=recommendation_result.get(
+                "filters_applied", {}
+            ),
+        )
+    else:
+        explanation = generate_recommendation_response(
+            user_query=user_message,
+            parsed_query=parsed_query,
+            recommendations=recommendations,
+        )
 
     if not isinstance(explanation, str) or not explanation.strip():
         explanation = (
@@ -1053,13 +1144,11 @@ def process_chat_message(
 
             try:
                 logger.info(
-                    "Processing movie details request: %s",
+                    "Processing database movie information request: %s",
                     movie_title,
                 )
 
-                movie_result = _get_movie_details(
-                    movie_title
-                )
+                movie_result = _get_movie_details(movie_title)
 
                 assistant_response = _format_movie_details_response(
                     movie_result,
@@ -1068,11 +1157,11 @@ def process_chat_message(
 
             except Exception:
                 logger.exception(
-                    "Movie details lookup failed."
+                    "Database movie information request failed."
                 )
 
                 assistant_response = (
-                    "I'm unable to retrieve that movie's information "
+                    "I'm unable to retrieve information about this movie "
                     "right now. Please try again."
                 )
 

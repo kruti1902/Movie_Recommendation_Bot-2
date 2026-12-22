@@ -933,7 +933,7 @@ def extract_structured_constraints(
         "Action": r"\baction\b",
         "Adventure": r"\badventure\b",
         "Animation": r"\b(?:animation|animated)\b",
-        "Comedy": r"\bcomedy\b",
+        "Comedy": r"\b(?:comedy|comedies|funny|humorous)\b",
         "Crime": r"\bcrime\b",
         "Documentary": r"\bdocumentar(?:y|ies)\b",
         "Drama": r"\bdrama\b",
@@ -977,6 +977,27 @@ def extract_structured_constraints(
         result["max_rating"] = max(first, second)
 
     else:
+        # Natural-language rating thresholds: "rated 7 or higher", "7+".
+        rating_threshold = re.search(
+            r"\b(?:rating\s*(?:of\s*)?|rated\s*)?"
+            r"(\d+(?:\.\d+)?)\s*"
+            r"(?:or higher|or above|and above|or more|\+)",
+            message,
+        )
+
+        rating_ceiling = re.search(
+            r"\b(?:rating\s*(?:of\s*)?|rated\s*)?"
+            r"(\d+(?:\.\d+)?)\s*"
+            r"(?:or lower|or below|and below|or less)",
+            message,
+        )
+
+        if rating_threshold:
+            result["min_rating"] = float(rating_threshold.group(1))
+
+        elif rating_ceiling:
+            result["max_rating"] = float(rating_ceiling.group(1))
+
         rating_patterns = [
             (
                 r"(?:(?:rating|rated)\s*)?(?:above|over|greater than|more than|>)\s*(\d+(?:\.\d+)?)",
@@ -1102,6 +1123,13 @@ def extract_structured_constraints(
             message,
         )
 
+        from_onwards_year = re.search(
+            r"\b(?:from|starting from|starting in)\s+"
+            r"((?:19|20)\d{2})\s+"
+            r"(?:onwards?|forward)\b",
+            message,
+        )
+
         until_year = re.search(
             r"\b(?:until|up to|through)\s*((?:19|20)\d{2})\b",
             message,
@@ -1120,6 +1148,9 @@ def extract_structured_constraints(
 
         elif since_year:
             result["min_year"] = int(since_year.group(1))
+
+        elif from_onwards_year:
+            result["min_year"] = int(from_onwards_year.group(1))
 
         elif until_year:
             result["max_year"] = int(until_year.group(1))
@@ -1571,8 +1602,8 @@ def parse_user_query(
 
     # Validate Gemini ending preferences against the user's actual wording.
     explicit_ending = re.search(
-        r"\\b(?:happy|positive|feel[- ]good|sad|tragic|unhappy|"
-        r"bittersweet|hopeful|open|good)\\s+ending\\b",
+        r"\b(?:happy|positive|feel[- ]good|sad|tragic|unhappy|"
+        r"bittersweet|hopeful|open|good)\s+ending\b",
         user_message,
         re.IGNORECASE,
     )

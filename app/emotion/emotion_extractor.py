@@ -1183,7 +1183,7 @@ def extract_emotion_locally(
         ),
         (
             r"\b(playful|lighthearted|light-hearted|"
-            r"fun and light|funny|humorous|comedy|make me laugh|good laugh)\b",
+            r"fun and light|makes? me laugh|good laugh)\b",
             ("playful",),
         ),
         (
