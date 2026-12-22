@@ -77,7 +77,7 @@ def test_existing_database_recommendations_do_not_use_gemini(monkeypatch):
     assert "Airlift" in result["response"]
 
 
-def test_movie_details_use_database_not_gemini(monkeypatch):
+def test_movie_details_use_database_for_gemini_explanation(monkeypatch):
     movie = {
         "title": "Dangal",
         "release_year": 2016,
@@ -91,13 +91,16 @@ def test_movie_details_use_database_not_gemini(monkeypatch):
         lambda title: movie,
     )
 
-    def unexpected_gemini_call(*args, **kwargs):
-        pytest.fail("Gemini must not generate database movie details.")
+    captured = {}
+
+    def fake_gemini_response(prompt):
+        captured["prompt"] = prompt
+        return "Dangal is a Hindi sports drama released in 2016."
 
     monkeypatch.setattr(
         chat,
         "generate_response",
-        unexpected_gemini_call,
+        fake_gemini_response,
     )
 
     result = chat.process_chat_message(
@@ -108,4 +111,6 @@ def test_movie_details_use_database_not_gemini(monkeypatch):
     assert result["movie_result"] == movie
     assert "Dangal" in result["response"]
     assert "2016" in result["response"]
-    assert "Hindi" in result["response"]
+    assert "Dangal" in captured["prompt"]
+    assert "Hindi" in captured["prompt"]
+    assert "8.3" in captured["prompt"]

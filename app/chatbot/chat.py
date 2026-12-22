@@ -466,6 +466,87 @@ def _format_single_movie(movie):
     return "\n".join(lines)
 
 
+def _get_single_movie_record(result):
+    """Return one unambiguous movie record from database lookup results."""
+
+    if isinstance(result, dict):
+        if result.get("success") is False:
+            return None
+
+        if isinstance(result.get("movie"), dict):
+            return result["movie"]
+
+        if isinstance(result.get("movies"), list):
+            result = result["movies"]
+
+        elif isinstance(result.get("matches"), list):
+            result = result["matches"]
+
+        elif result.get("title"):
+            return result
+
+    if isinstance(result, list) and len(result) == 1:
+        if isinstance(result[0], dict):
+            return result[0]
+
+    return None
+
+
+def _generate_gemini_movie_explanation(user_message, requested_title, movie):
+    """Explain a movie using only information retrieved from FeelFlix DB."""
+
+    database_details = _format_single_movie(movie)
+
+    prompt = f"""
+You are FeelFlix, a helpful movie explanation assistant.
+
+The following information was retrieved from the FeelFlix database.
+Use it as the source of truth.
+
+DATABASE MOVIE INFORMATION:
+{database_details}
+
+USER'S ORIGINAL QUESTION:
+{user_message}
+
+Explain the movie in natural, clear, engaging language.
+
+Instructions:
+- Explain the movie using only the supplied database information.
+- You may explain themes and emotional aspects supported by the
+  available information.
+- Do not invent plot events, cast members, ratings, release dates,
+  awards, or other facts.
+- If a requested detail is missing, say it is not available in
+  the database.
+- Answer the user's actual question.
+- Do not recommend other movies unless requested.
+- Do not simply repeat the database fields as a list.
+- Keep the explanation useful and conversational.
+"""
+
+    try:
+        response = generate_response(prompt)
+
+        if not isinstance(response, str) or not response.strip():
+            raise ValueError("Gemini returned an empty movie explanation.")
+
+        return response.strip()
+
+    except Exception:
+        logger.exception(
+            "Gemini movie explanation failed for: %s",
+            requested_title,
+        )
+
+        return (
+            f"I found **{requested_title}** in the FeelFlix database, "
+            "but couldn't generate its explanation right now. "
+            "Here are the available database details instead:\n\n"
+            f"{database_details}"
+        )
+
+
 def _format_movie_details_response(result, requested_title):
     """Format movie lookup results into a readable response."""
 
@@ -1144,10 +1225,19 @@ def process_chat_message(
 
                 movie_result = _get_movie_details(movie_title)
 
-                assistant_response = _format_movie_details_response(
-                    movie_result,
-                    movie_title,
-                )
+                single_movie = _get_single_movie_record(movie_result)
+
+                if single_movie:
+                    assistant_response = _generate_gemini_movie_explanation(
+                        user_message=user_message,
+                        requested_title=movie_title,
+                        movie=single_movie,
+                    )
+                else:
+                    assistant_response = _format_movie_details_response(
+                        movie_result,
+                        movie_title,
+                    )
 
             except Exception:
                 logger.exception(
