@@ -12,7 +12,7 @@ import re
 import unicodedata
 import time
 
-from sqlalchemy import or_
+from sqlalchemy import or_, text
 
 from app.db import get_db
 from app.models import Movie
@@ -418,6 +418,13 @@ def retrieve_similar_movies(
     db = next(db_generator)
 
     try:
+        # Filtered HNSW searches can return zero rows when the initial
+        # ANN scan finds too few candidates before applying SQL filters.
+        # Iterative scanning continues searching until enough eligible
+        # candidates are found or the scan reaches its limits.
+        db.execute(
+            text("SET LOCAL hnsw.iterative_scan = 'strict_order'")
+        )
 
         query = db.query(Movie).filter(
             Movie.embedding.isnot(None)

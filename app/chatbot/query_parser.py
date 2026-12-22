@@ -516,6 +516,7 @@ def detect_desired_experiences(user_message: str) -> List[str]:
             r"\bmake me think\b",
             r"\bcomplex story\b",
             r"\bunexpected twists?\b",
+            r"\bunexpected endings?\b",
         ],
         "dark_comedy": [
             r"\bdark comedy\b",
@@ -1000,22 +1001,22 @@ def extract_structured_constraints(
 
         rating_patterns = [
             (
-                r"(?:(?:rating|rated)\s*)?(?:above|over|greater than|more than|>)\s*(\d+(?:\.\d+)?)",
+                r"(?:rating|rated)\s*(?:above|over|greater than|more than|>)\s*(\d+(?:\.\d+)?)",
                 "min_rating",
                 "strict",
             ),
             (
-                r"(?:(?:rating|rated)\s*)?(?:at least|minimum|min(?:imum)?\.?|>=)\s*(\d+(?:\.\d+)?)",
+                r"(?:rating|rated)\s*(?:at least|minimum|min(?:imum)?\.?|>=)\s*(\d+(?:\.\d+)?)",
                 "min_rating",
                 "inclusive",
             ),
             (
-                r"(?:(?:rating|rated)\s*)?(?:below|under|less than|<)\s*(\d+(?:\.\d+)?)",
+                r"(?:rating|rated)\s*(?:below|under|less than|<)\s*(\d+(?:\.\d+)?)",
                 "max_rating",
                 "strict",
             ),
             (
-                r"(?:(?:rating|rated)\s*)?(?:at most|maximum|max(?:imum)?\.?|<=)\s*(\d+(?:\.\d+)?)",
+                r"(?:rating|rated)\s*(?:at most|maximum|max(?:imum)?\.?|<=)\s*(\d+(?:\.\d+)?)",
                 "max_rating",
                 "inclusive",
             ),
@@ -1172,7 +1173,7 @@ def extract_structured_constraints(
     # ENDING
     ending_match = re.search(
         r"\b(happy|positive|feel[- ]good|sad|tragic|unhappy|"
-        r"bittersweet|hopeful|open|good)\s+ending\b",
+        r"bittersweet|hopeful|open|good)\s+endings?\b",
         message,
     )
 

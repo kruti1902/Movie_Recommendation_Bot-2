@@ -1,7 +1,10 @@
 import pytest
 
 from app.chatbot import query_parser
-from app.emotion.emotion_extractor import get_default_extraction
+from app.emotion.emotion_extractor import (
+    extract_emotion_locally,
+    get_default_extraction,
+)
 
 
 @pytest.fixture
@@ -10,7 +13,7 @@ def local_extraction(monkeypatch):
     monkeypatch.setattr(
         query_parser,
         "extract_emotion_and_intent",
-        lambda **kwargs: get_default_extraction(),
+        lambda **kwargs: extract_emotion_locally(**kwargs),
     )
 
 
@@ -150,3 +153,106 @@ def test_bad_day_comedy_preserves_mood_transformation(
     assert "Comedy" in result["genres"]
     assert result["emotion_direction"] in ("ESCAPE", "CHANGE")
     assert result["intent"] == "mood_transformation"
+
+
+def test_complex_romance_query_extracts_all_filters(local_extraction):
+    result = query_parser.parse_user_query(
+        "Suggest 10 romantic English movies released between 2010 and 2020, "
+        "rated above 7.5, with a runtime under 120 minutes."
+    )
+
+    assert "Romance" in result["genres"]
+    assert result["language"] == "English"
+    assert result["min_year"] == 2010
+    assert result["max_year"] == 2020
+    assert result["min_rating"] == pytest.approx(7.500001)
+    assert result["max_rating"] is None
+    assert result["max_runtime"] == 120
+    assert result["requested_count"] == 10
+
+
+def test_lonely_comforting_hindi_query_extracts_all_preferences(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "I feel lonely. Recommend comforting Hindi movies with emotional "
+        "stories, happy endings, low intensity, and no horror or violence."
+    )
+
+    assert "loneliness" in result["current_emotions"]
+    assert result["language"] == "Hindi"
+    assert "comforting" in result["desired_experiences"]
+    assert result["ending_preference"] == "happy"
+    assert result["is_happy_ending"] is True
+    assert result["intensity"] == 1
+    assert "horror" in result["avoid"]
+    assert "violence" in result["avoid"]
+
+
+def test_thriller_query_extracts_year_rating_ending_and_avoidance(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "Find 5 thriller movies released after 2020 with unexpected endings, "
+        "IMDb rating above 7, and no excessive violence."
+    )
+
+    assert "Thriller" in result["genres"]
+    assert result["min_year"] == 2021
+    assert "mind_bending" in result["desired_experiences"]
+    assert result["min_rating"] == pytest.approx(7.000001)
+    assert result["requested_count"] == 5
+    assert "violence" in result["avoid"]
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("Show movies rated above 8", {"min_rating": 8.000001}),
+        ("Show movies rated below 6", {"max_rating": 5.999999}),
+        ("Show movies rated between 6 and 8", {
+            "min_rating": 6,
+            "max_rating": 8,
+        }),
+        ("Show movies under 90 minutes", {"max_runtime": 90}),
+        ("Show movies over 120 minutes", {"min_runtime": 120}),
+        ("Show movies between 90 and 120 minutes", {
+            "min_runtime": 90,
+            "max_runtime": 120,
+        }),
+        ("Show movies released since 2018", {"min_year": 2018}),
+        ("Show movies released before 2010", {"max_year": 2009}),
+        ("Show movies released in 2022", {"release_year": 2022}),
+    ],
+)
+def test_structured_numeric_filters(local_extraction, query, expected):
+    result = query_parser.parse_user_query(query)
+
+    for key, value in expected.items():
+        assert result[key] == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("Show PG-13 movies", "PG-13"),
+        ("Show U rated movies", "U"),
+        ("Show R rated movies", "R"),
+    ],
+)
+def test_content_rating_extraction(local_extraction, query, expected):
+    result = query_parser.parse_user_query(query)
+    assert result["content_rating"] == expected
+
+
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("Show movies on Netflix", "Netflix"),
+        ("Show movies on Prime Video", "Prime Video"),
+        ("Show movies on Hulu", "Hulu"),
+    ],
+)
+def test_streaming_provider_extraction(local_extraction, query, expected):
+    result = query_parser.parse_user_query(query)
+    assert expected in result["streaming_providers"]

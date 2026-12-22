@@ -404,9 +404,20 @@ Return ONLY valid JSON in this format:
     "is_happy_ending": null
 }}
 
+EMOTION CLASSIFICATION GUIDANCE:
+
+- Primary emotions are the strongest emotions central to the movie.
+- Secondary emotions are additional, distinct emotions also meaningfully
+  experienced by characters or conveyed by the story.
+- Do not repeat a primary emotion in secondary_emotions.
+- Consider the emotional progression and different situations in the story.
+- For example, a story may have sadness as a primary emotion and hope,
+  fear or love as secondary emotions, but only when supported by evidence.
+- Do not force secondary emotions when the supplied plot gives no evidence.
+
 STRICT RULES:
 
-1. Use only allowed primary emotions.
+1. Use only allowed primary emotions for both emotion fields.
 2. Use only allowed emotional experiences.
 3. Do not invent movie information.
 4. Use the overview, storyline, genres and tagline as evidence.
@@ -1783,7 +1794,7 @@ def get_targeted_emotion_movies(language, limit=5, after_id=0):
             text("LOWER(original_language) = :language")
         )
         .where(movies_table.c.rating >= 7)
-        .where(movies_table.c.vote_count >= 100)
+        .where(movies_table.c.vote_count >= 20)
         .where(text(description))
         .where(text(missing_emotions))
         .where(movies_table.c.id > after_id)

@@ -441,9 +441,9 @@ def matches_boolean_preference(movie, field, requested_value):
     if expected is None:
         return True
 
-    # Unknown metadata should not automatically reject a movie.
+    # Explicit boolean preferences require confirmed metadata.
     if actual is None:
-        return True
+        return False
 
     return actual == expected
 
@@ -475,10 +475,9 @@ def matches_ending(movie, ending_preference=None):
                 movie, "is_happy_ending", True
             )
 
-        # Unknown ending metadata should not automatically exclude a movie.
-        # Known non-happy endings are still rejected.
+        # An explicit happy-ending request requires confirmed metadata.
         if ending in {"", "unknown", "none", "null"}:
-            return True
+            return False
 
         return ending in {
             "happy",
@@ -594,27 +593,115 @@ def matches_desired_emotions(movie, emotions):
 # --------------------------------------------------
 
 def matches_avoid_preferences(movie, avoid_preferences):
-    """Exclude movies containing explicitly avoided terms."""
+    """
+    Exclude movies matching explicit user exclusions.
+
+    Uses structured genre and emotional metadata first, then
+    searchable descriptive text. Missing metadata alone does
+    not automatically disqualify a movie.
+    """
 
     avoided = normalize_list(avoid_preferences)
 
     if not avoided:
         return True
 
-    movie_text = get_movie_text(movie)
-    ending = normalize_text(
-        get_movie_value(movie, "ending_type")
+    genres = get_movie_list(movie, "genres")
+
+    metadata_fields = (
+        "keywords",
+        "primary_emotions",
+        "secondary_emotions",
+        "emotional_experiences",
+        "mood_tags",
+        "themes",
+        "emotional_tone",
+        "ending_type",
     )
 
+    metadata = {
+        field: get_movie_list(movie, field)
+        for field in metadata_fields
+    }
+
+    movie_text = get_movie_text(movie)
+
+    genre_aliases = {
+        "horror": {"horror", "scary", "frightening"},
+        "action": {"action"},
+        "romance": {"romance", "romantic"},
+        "comedy": {"comedy", "comic"},
+        "drama": {"drama"},
+        "thriller": {"thriller", "suspense"},
+        "documentary": {"documentary"},
+        "animation": {"animation", "animated"},
+        "war": {"war"},
+        "crime": {"crime"},
+        "fantasy": {"fantasy"},
+        "science fiction": {"science fiction", "sci fi", "sci-fi"},
+    }
+
     ending_aliases = {
-        "sad ending": {"sad", "sad ending", "tragic", "tragic ending"},
-        "tragic ending": {"sad", "sad ending", "tragic", "tragic ending"},
+        "sad ending": {"sad", "tragic", "sad ending", "tragic ending"},
+        "tragic ending": {"sad", "tragic", "sad ending", "tragic ending"},
+        "tragic stories": {"sad", "tragic", "sad ending", "tragic ending"},
+        "tragic story": {"sad", "tragic", "sad ending", "tragic ending"},
+    }
+
+    emotional_aliases = {
+        "tragic stories": {"tragic", "heartbreaking", "sadness"},
+        "tragic story": {"tragic", "heartbreaking", "sadness"},
+        "depressing": {"depressing", "sadness", "melancholic"},
+        "heartbreak": {"heartbreak", "heartbreaking"},
     }
 
     for term in avoided:
-        if term in ending_aliases:
-            if ending in ending_aliases[term]:
+        # Match genre names and common genre descriptions.
+        for genre, aliases in genre_aliases.items():
+            if term in aliases and genre in genres:
                 return False
+
+        if term in genres:
+            return False
+
+        # Match explicit ending exclusions.
+        ending_terms = ending_aliases.get(term, {term})
+        actual_endings = set(metadata["ending_type"])
+
+        if actual_endings.intersection(ending_terms):
+            return False
+
+        # Match emotional experiences and emotions.
+        emotional_terms = emotional_aliases.get(term, {term})
+
+        emotional_values = (
+            metadata["primary_emotions"]
+            + metadata["secondary_emotions"]
+            + metadata["emotional_experiences"]
+            + metadata["mood_tags"]
+            + metadata["emotional_tone"]
+            + metadata["themes"]
+        )
+
+        if any(
+            requested == actual
+            or requested in actual
+            for requested in emotional_terms
+            for actual in emotional_values
+        ):
+            return False
+
+        # Match keywords and descriptive text.
+        searchable_values = (
+            metadata["keywords"]
+            + metadata["themes"]
+        )
+
+        if any(
+            term == value or term in value
+            for value in searchable_values
+        ):
+            return False
 
         if term and term in movie_text:
             return False

@@ -199,6 +199,11 @@ class FakeDB:
         self.results = results
         self.query_object = FakeQuery(results)
         self.closed = False
+        self.executed_statements = []
+
+    def execute(self, statement):
+        self.executed_statements.append(str(statement))
+        return None
 
     def query(self, *entities):
         return self.query_object
@@ -251,6 +256,10 @@ def test_similar_retrieval_returns_movies_and_similarity(monkeypatch):
 
     assert results == [movie]
     assert movie.similarity_distance == pytest.approx(0.123)
+    assert any(
+        "hnsw.iterative_scan = 'strict_order'" in statement
+        for statement in fake_db.executed_statements
+    )
     assert fake_db.closed is True
 
 

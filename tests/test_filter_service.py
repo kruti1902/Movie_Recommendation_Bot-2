@@ -117,7 +117,7 @@ def test_ending_preference_filter(movies):
 
 
 
-def test_happy_ending_keeps_movies_with_unknown_ending_metadata(movies):
+def test_happy_ending_excludes_movies_with_unknown_ending_metadata(movies):
     movies.append({
         "id": 4,
         "title": "Unknown Ending Film",
@@ -131,10 +131,38 @@ def test_happy_ending_keeps_movies_with_unknown_ending_metadata(movies):
         {"ending_preference": "happy"},
     )
 
-    assert get_titles(result) == [
-        "Zindagi Na Milegi Dobara",
-        "Unknown Ending Film",
-    ]
+    assert get_titles(result) == ["Zindagi Na Milegi Dobara"]
+
+
+def test_happy_ending_boolean_excludes_unknown_metadata(movies):
+    movies.append({
+        "id": 4,
+        "title": "Unknown Ending Film",
+        "genres": ["Romance"],
+        "ending_type": None,
+        "is_happy_ending": None,
+    })
+
+    result = apply_movie_filters(
+        movies,
+        {"is_happy_ending": True},
+    )
+
+    assert get_titles(result) == ["Zindagi Na Milegi Dobara"]
+
+
+def test_ordinary_search_keeps_unknown_ending_metadata(movies):
+    movies.append({
+        "id": 4,
+        "title": "Unknown Ending Film",
+        "genres": ["Romance"],
+        "ending_type": None,
+        "is_happy_ending": None,
+    })
+
+    result = apply_movie_filters(movies, {})
+
+    assert "Unknown Ending Film" in get_titles(result)
 
 
 def test_streaming_provider_filter(movies):
@@ -173,6 +201,86 @@ def test_avoid_action_removes_matching_movie(movies):
     result = apply_movie_filters(movies, {"avoid": ["action"]})
     assert "The Dark Knight" not in get_titles(result)
 
+
+def test_avoid_heartbreaking_excludes_matching_experience(movies):
+    result = apply_movie_filters(movies, {"avoid": ["heartbreaking"]})
+    assert "Aashiqui 2" not in get_titles(result)
+    assert "Zindagi Na Milegi Dobara" in get_titles(result)
+
+
+def test_avoid_sadness_excludes_matching_emotion(movies):
+    result = apply_movie_filters(movies, {"avoid": ["sadness"]})
+    assert "Aashiqui 2" not in get_titles(result)
+
+
+def test_avoid_sad_ending_excludes_tragic_movies(movies):
+    result = apply_movie_filters(movies, {"avoid": ["sad ending"]})
+    assert "Aashiqui 2" not in get_titles(result)
+
+
+
+def test_avoid_horror_excludes_horror_genre():
+    movies = [
+        {"id": 1, "title": "Horror Film", "genres": ["Horror"]},
+        {"id": 2, "title": "Comedy Film", "genres": ["Comedy"]},
+        {"id": 3, "title": "Unknown Genre Film", "genres": None},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["horror"]})
+
+    assert get_titles(result) == ["Comedy Film", "Unknown Genre Film"]
+
+
+def test_avoid_action_uses_genre_metadata():
+    movies = [
+        {"id": 1, "title": "Action Film", "genres": ["Action"]},
+        {"id": 2, "title": "Drama Film", "genres": ["Drama"]},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["action"]})
+
+    assert get_titles(result) == ["Drama Film"]
+
+
+def test_avoid_tragic_stories_checks_ending_metadata():
+    movies = [
+        {"id": 1, "title": "Tragic Film", "ending_type": "tragic"},
+        {"id": 2, "title": "Happy Film", "ending_type": "happy"},
+        {"id": 3, "title": "Unknown Film", "ending_type": None},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["tragic stories"]})
+
+    assert get_titles(result) == ["Happy Film", "Unknown Film"]
+
+
+def test_avoid_depressing_checks_emotional_metadata():
+    movies = [
+        {
+            "id": 1,
+            "title": "Sad Film",
+            "primary_emotions": ["sadness"],
+        },
+        {
+            "id": 2,
+            "title": "Happy Film",
+            "primary_emotions": ["happiness"],
+        },
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["depressing"]})
+
+    assert get_titles(result) == ["Happy Film"]
+
+
+def test_avoid_filter_does_not_reject_missing_metadata():
+    movies = [
+        {"id": 1, "title": "Unclassified Film"},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["horror"]})
+
+    assert get_titles(result) == ["Unclassified Film"]
 
 def test_filters_can_be_combined(movies):
     result = apply_movie_filters(

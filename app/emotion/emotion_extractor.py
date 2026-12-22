@@ -1411,8 +1411,8 @@ def extract_emotion_locally(
         ),
         (
             1,
-            r"\b(very light|mildly emotional|"
-            r"not intense|easygoing)\b",
+            r"\b(low intensity|very low intensity|very light|"
+            r"mildly emotional|not intense|easygoing)\b",
         ),
     ]
 
@@ -1507,7 +1507,14 @@ def extract_emotion_locally(
         message,
     )
 
-    if len(year_matches) == 1:
+    has_year_boundary = re.search(
+        r"\b(after|before|since|from|until|through|"
+        r"earlier than|later than|older than|newer than|"
+        r"between)\b",
+        message,
+    )
+
+    if len(year_matches) == 1 and not has_year_boundary:
         result["release_year"] = int(year_matches[0])
 
     # DURATION PREFERENCE
@@ -1725,26 +1732,54 @@ def extract_emotion_and_intent(
     conversation_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
-    Use deterministic local extraction for normal queries.
-    Gemini is not called for every recommendation request.
+    Use Gemini for broad natural-language understanding.
+    Fall back to deterministic local extraction on any failure.
     """
 
     if not isinstance(user_message, str) or not user_message.strip():
         raise ValueError("User message cannot be empty.")
 
+    user_message = user_message.strip()
     started = time.perf_counter()
 
-    result = extract_emotion_locally(
-        user_message=user_message.strip(),
-        conversation_context=conversation_context,
-    )
+    try:
+        prompt = build_extraction_prompt(
+            user_message=user_message,
+            conversation_context=conversation_context,
+        )
 
-    logger.info(
-        "PERF local_extraction_ms=%.2f",
-        (time.perf_counter() - started) * 1000,
-    )
+        response = generate_response(prompt)
+        parsed_data = parse_gemini_json(response)
 
-    return result
+        if not isinstance(parsed_data, dict) or not parsed_data:
+            raise ValueError("Gemini returned invalid extraction data.")
+
+        result = validate_extraction(parsed_data)
+
+        logger.info(
+            "PERF gemini_extraction_ms=%.2f confidence=%.2f",
+            (time.perf_counter() - started) * 1000,
+            result.get("confidence", 0.0),
+        )
+
+        return result
+
+    except Exception:
+        logger.exception(
+            "Gemini extraction failed. Using local extraction fallback."
+        )
+
+        result = extract_emotion_locally(
+            user_message=user_message,
+            conversation_context=conversation_context,
+        )
+
+        logger.info(
+            "PERF local_fallback_ms=%.2f",
+            (time.perf_counter() - started) * 1000,
+        )
+
+        return result
 
 
 # 10. SIMPLE ALIAS
