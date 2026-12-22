@@ -2,7 +2,7 @@ import pytest
 from app.chatbot import chat
 
 
-def test_empty_database_uses_gemini_fallback(monkeypatch):
+def test_empty_database_returns_no_results_without_gemini(monkeypatch):
     monkeypatch.setattr(
         chat,
         "get_recommendations",
@@ -12,36 +12,20 @@ def test_empty_database_uses_gemini_fallback(monkeypatch):
             "filters_applied": {},
         },
     )
-    monkeypatch.setattr(
-        chat,
-        "generate_response",
-        lambda prompt: "AI suggestion: Taare Zameen Par",
-    )
+
+    def unexpected_gemini_call(*args, **kwargs):
+        pytest.fail("Gemini must not generate replacement recommendations.")
+
+    monkeypatch.setattr(chat, "generate_response", unexpected_gemini_call)
 
     result = chat._process_recommendation_request(
         user_message="Suggest an emotional movie",
         parsed_query={},
     )
 
-    assert "AI-generated suggestions" in result["response"]
-    assert "Taare Zameen Par" in result["response"]
     assert result["recommendations"] == []
-
-
-def test_hard_filters_prevent_gemini_fallback(monkeypatch):
-    def unexpected_gemini_call(prompt):
-        pytest.fail("Gemini must not bypass active hard filters.")
-
-    monkeypatch.setattr(chat, "generate_response", unexpected_gemini_call)
-
-    response = chat._generate_gemini_recommendation_fallback(
-        user_message="Suggest a Hindi comedy",
-        parsed_query={},
-        applied_preferences={"language": "Hindi"},
-    )
-
-    assert "haven't bypassed" in response
-    assert "relax" in response
+    assert "couldn't find movies" in result["response"].lower()
+    assert "database" in result["response"].lower()
 
 
 def test_database_error_does_not_trigger_gemini(monkeypatch):
@@ -125,51 +109,3 @@ def test_movie_details_use_database_not_gemini(monkeypatch):
     assert "Dangal" in result["response"]
     assert "2016" in result["response"]
     assert "Hindi" in result["response"]
-
-
-def test_parsed_query_hard_filters_prevent_gemini_fallback(monkeypatch):
-    def unexpected_gemini_call(prompt):
-        pytest.fail("Gemini must not bypass parsed query filters.")
-
-    monkeypatch.setattr(chat, "generate_response", unexpected_gemini_call)
-
-    response = chat._generate_gemini_recommendation_fallback(
-        user_message="Suggest Hindi movies",
-        parsed_query={"language": "Hindi"},
-        applied_preferences={},
-    )
-
-    assert "haven't bypassed" in response
-
-
-def test_default_any_ending_does_not_block_gemini_fallback(monkeypatch):
-    monkeypatch.setattr(
-        chat,
-        "generate_response",
-        lambda prompt: "AI suggestion: Dangal",
-    )
-
-    response = chat._generate_gemini_recommendation_fallback(
-        user_message="Suggest an emotional movie",
-        parsed_query={"ending_preference": "any"},
-        applied_preferences={},
-    )
-
-    assert "AI-generated suggestions" in response
-    assert "Dangal" in response
-
-
-
-def test_duration_preference_prevents_gemini_fallback(monkeypatch):
-    def unexpected_gemini_call(prompt):
-        pytest.fail('Gemini must not bypass duration preferences.')
-
-    monkeypatch.setattr(chat, 'generate_response', unexpected_gemini_call)
-
-    response = chat._generate_gemini_recommendation_fallback(
-        user_message='Suggest a short movie',
-        parsed_query={'duration_preference': 'short'},
-        applied_preferences={},
-    )
-
-    assert 'haven' in response

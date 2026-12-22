@@ -341,6 +341,73 @@ def _get_movie_details(title):
         db.close()
 
 
+
+
+def _has_movie_lookup_results(result):
+    """Check whether the database returned usable movie information."""
+
+    if not result:
+        return False
+
+    if isinstance(result, dict):
+        if result.get("success") is False:
+            return False
+
+        if "movie" in result:
+            return isinstance(result["movie"], dict) and bool(result["movie"])
+
+        if "movies" in result:
+            return bool(result["movies"])
+
+        if "matches" in result:
+            return bool(result["matches"])
+
+        return bool(result.get("title"))
+
+    if isinstance(result, list):
+        return bool(result)
+
+    return False
+
+
+def _generate_gemini_movie_info_fallback(user_message, requested_title):
+    """Answer movie-information questions when the database has no result."""
+
+    prompt = f"""
+You are FeelFlix, a helpful movie information assistant.
+
+The FeelFlix database could not find information about this movie.
+
+Movie title provided by the user: {requested_title}
+Original user question: {user_message}
+
+Identify the movie even if the title contains spelling mistakes or
+slightly different wording.
+
+Answer the user's actual question with useful movie information.
+You may include the corrected official title, release year, language,
+director, cast, genres and storyline when relevant.
+
+Do not invent facts. If you are uncertain about the movie's identity
+or a detail, clearly say so instead of guessing.
+
+Do not recommend other movies unless the user asks for recommendations.
+Keep the answer clear and concise.
+"""
+
+    response = generate_response(prompt)
+
+    if not isinstance(response, str) or not response.strip():
+        raise ValueError("Gemini returned an empty movie information response.")
+
+    return (
+        "I couldn't find this movie in the FeelFlix database. "
+        "Here's an AI-generated answer from Gemini "
+        "(not verified against the database):\n\n"
+        + response.strip()
+    )
+
+
 def _format_single_movie(movie):
     """Format available movie fields without inventing data."""
 
@@ -786,75 +853,6 @@ def _generate_fallback_response(
     )
 
 
-def _generate_gemini_recommendation_fallback(
-    user_message,
-    parsed_query,
-    applied_preferences,
-):
-    """Generate labelled AI suggestions without bypassing hard filters."""
-
-    hard_filter_keys = {
-        "genres", "language", "original_language",
-        "story_preferences", "ending_preference",
-        "release_year", "min_year", "max_year",
-        "min_rating", "max_rating", "min_runtime",
-        "max_runtime", "duration_preference", "content_rating", "themes",
-        "keywords", "streaming_providers",
-        "is_happy_ending", "avoid",
-    }
-
-    filter_sources = (
-        parsed_query if isinstance(parsed_query, dict) else {},
-        applied_preferences if isinstance(applied_preferences, dict) else {},
-    )
-
-    active_hard_filters = {
-        key: value
-        for source in filter_sources
-        for key, value in source.items()
-        if key in hard_filter_keys
-        and value not in (None, "", [], {})
-        and not (
-            key == "ending_preference"
-            and str(value).strip().lower() == "any"
-        )
-    }
-
-    if active_hard_filters:
-        return (
-            "I couldn't find enough movies in the FeelFlix database "
-            "that match all your selected filters. I haven't bypassed "
-            "your preferences. Would you like to relax one or more "
-            "filters so I can search again?"
-        )
-
-    prompt = f"""
-You are FeelFlix, a movie recommendation assistant.
-
-The FeelFlix database did not contain enough relevant recommendations.
-
-User request: {user_message}
-Parsed preferences: {parsed_query}
-
-Suggest up to 5 relevant Bollywood or Hollywood movies.
-Include title, release year if known, and a short reason.
-Do not invent facts or claim these suggestions came from the database.
-Clearly label them as AI-generated and not database-verified.
-Keep the response concise.
-"""
-
-    response = generate_response(prompt)
-
-    if not isinstance(response, str) or not response.strip():
-        raise ValueError("Gemini returned an empty fallback response.")
-
-    return (
-        "I couldn't find enough relevant matches in the FeelFlix database. "
-        "Here are AI-generated suggestions that haven't been verified "
-        "against the database:\n\n" + response.strip()
-    )
-
-
 # --------------------------------------------------
 # RECOMMENDATION PROCESSING
 # --------------------------------------------------
@@ -958,16 +956,12 @@ def _process_recommendation_request(
 
     if not recommendations:
         logger.info(
-            "Database pipeline succeeded but returned no recommendations. "
-            "Checking Gemini fallback eligibility."
+            "Database pipeline succeeded but returned no recommendations."
         )
-
-        explanation = _generate_gemini_recommendation_fallback(
-            user_message=user_message,
-            parsed_query=parsed_query,
-            applied_preferences=recommendation_result.get(
-                "filters_applied", {}
-            ),
+        explanation = (
+            "I couldn't find movies matching your request in the "
+            "FeelFlix database. Try changing your preferences or "
+            "relaxing some filters."
         )
     else:
         explanation = generate_recommendation_response(
