@@ -2,13 +2,11 @@
 """
 FeelFlix - API Client
 
-Connects the Streamlit frontend to the FastAPI backend.
+Local mode:
+Streamlit localhost -> FastAPI localhost
 
-Frontend:
-https://movierecommendationbot-2-ecow7hz5bj5v9xcfd97zyh.streamlit.app/
-
-Backend:
-https://floors-load-sun-villas.trycloudflare.com
+Cloud mode:
+Streamlit Cloud -> Cloudflare Tunnel -> Local FastAPI
 """
 
 import logging
@@ -25,66 +23,63 @@ logger = logging.getLogger(__name__)
 # CONFIGURATION
 # --------------------------------------------------
 
-# Frontend URL (for reference only)
 STREAMLIT_APP_URL = (
     "https://movierecommendationbot-2-ecow7hz5bj5v9xcfd97zyh.streamlit.app"
 )
 
-# Public FastAPI backend URL
-DEFAULT_API_BASE_URL = (
-    "https://floors-load-sun-villas.trycloudflare.com"
+LOCAL_API_BASE_URL = "http://127.0.0.1:8000"
+
+CLOUDFLARE_API_BASE_URL = (
+    "https://march-rich-amount-garage.trycloudflare.com"
 )
 
 
 def get_api_base_url():
     """
-    Get the FastAPI backend URL.
-
-    Priority:
-    1. Streamlit Cloud Secrets
-    2. Environment variable
-    3. Default Cloudflare backend URL
+    Cloud mode uses Streamlit Cloud Secrets.
+    Local mode uses localhost.
     """
 
     try:
-        secrets_url = st.secrets.get(
-            "FEELFLIX_API_BASE_URL",
-            ""
-        )
+        secrets_url = str(
+            st.secrets.get("FEELFLIX_API_BASE_URL", "")
+        ).strip()
     except Exception:
         secrets_url = ""
 
     environment_url = os.getenv(
-        "FEELFLIX_API_BASE_URL",
-        ""
-    )
+        "FEELFLIX_API_BASE_URL", ""
+    ).strip()
 
-    api_url = (
-        secrets_url
-        or environment_url
-        or DEFAULT_API_BASE_URL
-    )
+    # Cloud Secrets have priority.
+    if secrets_url:
+        api_url = secrets_url
 
-    return api_url.strip().rstrip("/")
+    # Environment variable is the secondary override.
+    elif environment_url:
+        api_url = environment_url
+
+    # Local default.
+    else:
+        api_url = LOCAL_API_BASE_URL
+
+    api_url = api_url.rstrip("/")
+
+    logger.info("FeelFlix backend URL selected: %s", api_url)
+
+    return api_url
 
 
-# Initialize backend URL
 API_BASE_URL = get_api_base_url()
 
-
-# API endpoints
 CHAT_ENDPOINT = f"{API_BASE_URL}/chat"
 RECOMMEND_ENDPOINT = f"{API_BASE_URL}/recommend"
 RESET_ENDPOINT = f"{API_BASE_URL}/reset-chat"
 HEALTH_ENDPOINT = f"{API_BASE_URL}/health"
 
-
-# Request timeout
 REQUEST_TIMEOUT = 120
 
-
 logger.info("FeelFlix frontend: %s", STREAMLIT_APP_URL)
-logger.info("FeelFlix backend: %s", API_BASE_URL)
 
 
 # --------------------------------------------------
@@ -112,9 +107,7 @@ def make_api_request(
         result = response.json()
 
         if not isinstance(result, dict):
-            logger.error(
-                "FeelFlix API returned an unexpected response format."
-            )
+            logger.error("Unexpected API response format.")
 
             return {
                 "success": False,
@@ -124,7 +117,7 @@ def make_api_request(
         return result
 
     except requests.exceptions.Timeout:
-        logger.error("FeelFlix API request timed out.")
+        logger.exception("FeelFlix API request timed out.")
 
         return {
             "success": False,
@@ -147,11 +140,11 @@ def make_api_request(
 
         try:
             error_data = response.json()
-            message = error_data.get(
-                "detail",
-                "The server returned an error."
-            ) if isinstance(error_data, dict) else "The server returned an error."
-
+            message = (
+                error_data.get("detail", "The server returned an error.")
+                if isinstance(error_data, dict)
+                else "The server returned an error."
+            )
         except ValueError:
             message = "The server returned an error."
 
@@ -161,7 +154,7 @@ def make_api_request(
         }
 
     except requests.exceptions.RequestException:
-        logger.exception("Unexpected FeelFlix API request error.")
+        logger.exception("Unexpected network error.")
 
         return {
             "success": False,
@@ -169,7 +162,7 @@ def make_api_request(
         }
 
     except ValueError:
-        logger.exception("Unable to decode FeelFlix API response.")
+        logger.exception("Invalid backend JSON response.")
 
         return {
             "success": False,
@@ -188,8 +181,6 @@ def send_chat_message(
     selected_filters=None,
     conversation_id=None,
 ):
-    """Send a chat message to the FastAPI backend."""
-
     payload = {
         "message": message,
         "conversation_context": conversation_context or {},
@@ -213,8 +204,6 @@ def get_recommendations(
     limit=10,
     filters=None,
 ):
-    """Request movie recommendations from the backend."""
-
     payload = {
         "query": query,
         "limit": limit,
@@ -233,7 +222,6 @@ def get_recommendations(
 # --------------------------------------------------
 
 def reset_conversation(conversation_id=None):
-    """Reset the chatbot conversation."""
 
     payload = {}
 
@@ -252,7 +240,6 @@ def reset_conversation(conversation_id=None):
 # --------------------------------------------------
 
 def check_backend_health():
-    """Check whether the FastAPI backend is reachable."""
 
     return make_api_request(
         method="GET",
