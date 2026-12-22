@@ -26,8 +26,10 @@ from app.chatbot.conversation_context import (
     create_conversation_context,
     update_conversation_context,
     add_assistant_message,
+    add_user_message,
     get_conversation_summary,
     update_recommendation_history,
+    select_recommended_movie,
 )
 
 from app.llm import generate_response
@@ -40,6 +42,8 @@ from app.services.recommendation_service import (
 from app.services.response_service import (
     generate_recommendation_response,
 )
+
+from app.services import tmdb_service
 
 from app.services.movie_query_service import (
     get_database_statistics,
@@ -187,6 +191,63 @@ def _extract_movie_title(user_message):
 
             if title:
                 return title
+
+    return None
+
+
+def _resolve_movie_reference(user_message, conversation_context):
+    """Resolve numbered and pronoun references to recent recommendations."""
+
+    if not isinstance(user_message, str):
+        return None
+
+    message = user_message.lower().strip()
+
+    positions = {
+        "first": 1, "1st": 1, "one": 1,
+        "second": 2, "2nd": 2, "two": 2,
+        "third": 3, "3rd": 3, "three": 3,
+        "fourth": 4, "4th": 4, "four": 4,
+        "fifth": 5, "5th": 5, "five": 5,
+    }
+
+    position_match = re.search(
+        r"\b(?:the\s+)?(first|1st|one|second|2nd|two|third|3rd|three|fourth|4th|four|fifth|5th|five|last)\s+(?:one|movie|film)\b",
+        message,
+    )
+
+    if position_match:
+        token = position_match.group(1)
+        movies = conversation_context.get("last_recommendation_movies", [])
+
+        position = len(movies) if token == "last" else positions.get(token)
+
+        if position is None or not (1 <= position <= len(movies)):
+            return None
+
+        context = select_recommended_movie(
+            conversation_context,
+            position=position,
+        )
+
+        selected = context.get("selected_movie")
+        if isinstance(selected, dict) and selected.get("title"):
+            return selected["title"]
+
+        return None
+
+    selected = conversation_context.get("selected_movie")
+
+    if not isinstance(selected, dict) or not selected.get("title"):
+        return None
+
+    reference_patterns = (
+        r"\b(it|its|that movie|that film|this movie|this film)\b",
+        r"\b(the selected movie|the selected film)\b",
+    )
+
+    if any(re.search(pattern, message) for pattern in reference_patterns):
+        return selected.get("title")
 
     return None
 
@@ -434,6 +495,9 @@ def _format_single_movie(movie):
         ("Primary emotions", "primary_emotions"),
         ("Secondary emotions", "secondary_emotions"),
         ("Streaming providers", "streaming_providers"),
+        ("Director", "director"),
+        ("Cast", "cast"),
+        ("Trailers", "videos"),
     )
 
     title = (
@@ -451,7 +515,27 @@ def _format_single_movie(movie):
         if value is None or value == "":
             continue
 
-        if isinstance(value, list):
+        if field == "videos" and isinstance(value, list):
+            trailers = []
+
+            for video in value:
+                if not isinstance(video, dict):
+                    continue
+
+                name = video.get("name") or video.get("type") or "Trailer"
+                url = video.get("url")
+
+                if url:
+                    trailers.append(f"{name}: {url}")
+                else:
+                    trailers.append(name)
+
+            value = "; ".join(trailers)
+
+            if not value:
+                continue
+
+        elif isinstance(value, list):
             value = ", ".join(
                 str(item) for item in value
             )
@@ -492,18 +576,72 @@ def _get_single_movie_record(result):
     return None
 
 
-def _generate_gemini_movie_explanation(user_message, requested_title, movie):
-    """Explain a movie using only information retrieved from FeelFlix DB."""
 
+def _enrich_movie_with_tmdb(movie):
+    """Add verified supplementary TMDB details to a database movie."""
+
+    if not isinstance(movie, dict):
+        return movie
+
+    tmdb_id = movie.get("tmdb_id")
+
+    if not tmdb_id:
+        return movie
+
+    try:
+        tmdb_details = tmdb_service.get_complete_movie_details(
+            tmdb_id
+        )
+
+        if not isinstance(tmdb_details, dict):
+            return movie
+
+        if str(tmdb_details.get("tmdb_id")) != str(tmdb_id):
+            logger.warning(
+                "TMDB ID mismatch for movie: %s",
+                movie.get("title"),
+            )
+            return movie
+
+        enriched_movie = dict(movie)
+
+        # Add supplementary information only.
+        for field in ("director", "cast", "videos"):
+            value = tmdb_details.get(field)
+
+            if value:
+                enriched_movie[field] = value
+
+        enriched_movie["tmdb_source"] = "TMDB"
+
+        return enriched_movie
+
+    except Exception:
+        logger.exception(
+            "TMDB enrichment failed for movie: %s",
+            movie.get("title"),
+        )
+        return movie
+
+
+def _generate_gemini_movie_explanation(user_message, requested_title, movie):
+    """Explain a movie using PostgreSQL and verified TMDB information."""
+
+    movie = _enrich_movie_with_tmdb(movie)
     database_details = _format_single_movie(movie)
 
     prompt = f"""
 You are FeelFlix, a helpful movie explanation assistant.
 
-The following information was retrieved from the FeelFlix database.
-Use it as the source of truth.
+The following information comes from two sources:
 
-DATABASE MOVIE INFORMATION:
+1. FeelFlix PostgreSQL: authoritative source for its stored movie record.
+2. TMDB: supplementary source for director, cast and trailer information.
+
+Use only the supplied information. Do not treat missing information
+as confirmed facts.
+
+MOVIE INFORMATION:
 {database_details}
 
 USER'S ORIGINAL QUESTION:
@@ -512,7 +650,8 @@ USER'S ORIGINAL QUESTION:
 Explain the movie in natural, clear, engaging language.
 
 Instructions:
-- Explain the movie using only the supplied database information.
+- Use only the supplied PostgreSQL and TMDB information.
+- Do not claim TMDB information came from PostgreSQL.
 - You may explain themes and emotional aspects supported by the
   available information.
 - Do not invent plot events, cast members, ratings, release dates,
@@ -1075,6 +1214,7 @@ def _process_recommendation_request(
             context=conversation_context,
             movie_ids=movie_ids,
             movie_titles=movie_titles,
+            movies=recommendations,
         )
 
     return {
@@ -1211,11 +1351,23 @@ def process_chat_message(
 
     else:
 
-        movie_title = _extract_movie_title(
-            user_message
+        # Resolve conversation references before extracting literal titles.
+        movie_title = _resolve_movie_reference(
+            user_message,
+            conversation_context,
         )
 
+        if not movie_title:
+            movie_title = _extract_movie_title(
+                user_message
+            )
+
         if movie_title:
+
+            conversation_context = add_user_message(
+                conversation_context,
+                user_message,
+            )
 
             try:
                 logger.info(

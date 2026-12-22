@@ -183,6 +183,8 @@ def create_conversation_context():
 
         "last_recommendation_ids": [],
         "last_recommendation_titles": [],
+        "last_recommendation_movies": [],
+        "selected_movie": None,
         "shown_movie_ids": [],
         "shown_movie_titles": [],
 
@@ -361,6 +363,7 @@ def _initialize_context_fields(context):
     for field in (
         "last_recommendation_ids",
         "last_recommendation_titles",
+        "last_recommendation_movies",
         "shown_movie_ids",
         "shown_movie_titles",
     ):
@@ -982,6 +985,28 @@ def update_conversation_context(
 # 9. ASSISTANT MESSAGE HISTORY
 # ============================================================
 
+
+def add_user_message(context, user_message):
+    """Save a user message without changing conversation preferences."""
+
+    if not isinstance(context, dict):
+        context = create_conversation_context()
+
+    context = _initialize_context_fields(context)
+
+    if isinstance(user_message, str) and user_message.strip():
+        context["conversation_history"].append({
+            "role": "user",
+            "message": user_message.strip(),
+            "timestamp": datetime.now().isoformat(),
+        })
+        context["last_user_message"] = user_message.strip()
+
+    context["updated_at"] = datetime.now().isoformat()
+
+    return context
+
+
 def add_assistant_message(context, assistant_message):
     """Save FeelFlix's response in conversation history."""
 
@@ -1010,6 +1035,7 @@ def update_recommendation_history(
     context,
     movie_ids=None,
     movie_titles=None,
+    movies=None,
 ):
     """
     Store recently recommended movies.
@@ -1030,6 +1056,20 @@ def update_recommendation_history(
     context["last_recommendation_ids"] = list(movie_ids)
     context["last_recommendation_titles"] = list(movie_titles)
 
+    if movies is not None:
+        # A new recommendation batch invalidates the previous selection.
+        context["selected_movie"] = None
+
+        context["last_recommendation_movies"] = [
+            {
+                "id": movie.get("id"),
+                "title": movie.get("title"),
+                "release_year": movie.get("release_year"),
+            }
+            for movie in movies
+            if isinstance(movie, dict)
+        ]
+
     context["shown_movie_ids"] = _unique_list(
         context.get("shown_movie_ids", []) + movie_ids
     )
@@ -1039,6 +1079,38 @@ def update_recommendation_history(
     )
 
     context["updated_at"] = datetime.now().isoformat()
+
+    return context
+
+
+def select_recommended_movie(context, position=None, movie_id=None):
+    """Remember a movie explicitly selected from recent recommendations."""
+
+    if not isinstance(context, dict):
+        context = create_conversation_context()
+
+    context = _initialize_context_fields(context)
+    movies = context["last_recommendation_movies"]
+
+    selected = None
+
+    if position is not None:
+        try:
+            index = int(position) - 1
+            if 0 <= index < len(movies):
+                selected = movies[index]
+        except (TypeError, ValueError):
+            selected = None
+
+    elif movie_id is not None:
+        selected = next(
+            (movie for movie in movies if str(movie.get("id")) == str(movie_id)),
+            None,
+        )
+
+    if selected is not None:
+        context["selected_movie"] = dict(selected)
+        context["updated_at"] = datetime.now().isoformat()
 
     return context
 
@@ -1100,6 +1172,14 @@ def get_conversation_summary(context):
 
         "last_recommendation_titles": deepcopy(
             context.get("last_recommendation_titles", [])
+        ),
+
+        "last_recommendation_movies": deepcopy(
+            context.get("last_recommendation_movies", [])
+        ),
+
+        "selected_movie": deepcopy(
+            context.get("selected_movie")
         ),
 
         "shown_movie_ids": deepcopy(

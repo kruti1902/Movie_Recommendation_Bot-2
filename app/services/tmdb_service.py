@@ -333,3 +333,98 @@ if __name__ == "__main__":
 
         else:
             print("No results returned. Check your API key and connection.")
+
+
+# --------------------------------------------------
+# GET SIMILAR MOVIES
+# --------------------------------------------------
+
+def get_tmdb_similar_movies(tmdb_id, language="en-US", page=1):
+    """Fetch movies TMDB identifies as similar to a movie."""
+
+    if not tmdb_id:
+        return []
+
+    result = tmdb_request(
+        f"movie/{tmdb_id}/similar",
+        params={
+            "language": language,
+            "page": page,
+        },
+    )
+
+    if not result:
+        return []
+
+    movies = []
+
+    for movie in result.get("results", []):
+        release_date = movie.get("release_date")
+
+        movies.append({
+            "tmdb_id": movie.get("id"),
+            "title": movie.get("title"),
+            "original_title": movie.get("original_title"),
+            "overview": movie.get("overview"),
+            "release_date": release_date,
+            "release_year": release_date[:4] if release_date else None,
+            "rating": movie.get("vote_average"),
+            "vote_count": movie.get("vote_count"),
+            "poster_path": movie.get("poster_path"),
+            "poster_url": get_poster_url(movie.get("poster_path")),
+        })
+
+    return movies
+
+
+# --------------------------------------------------
+# GET REGION-SPECIFIC WATCH PROVIDERS
+# --------------------------------------------------
+
+def get_tmdb_watch_providers(tmdb_id, region="IN"):
+    """Fetch streaming provider availability for a country.
+
+    Results are country-specific and reflect TMDB's latest response.
+    They should not be treated as guaranteed real-time availability.
+    """
+
+    if not tmdb_id:
+        return None
+
+    if not isinstance(region, str) or len(region.strip()) != 2:
+        raise ValueError("Region must be a two-letter country code.")
+
+    region = region.strip().upper()
+
+    result = tmdb_request(
+        f"movie/{tmdb_id}/watch/providers"
+    )
+
+    if not result:
+        return None
+
+    country_data = result.get("results", {}).get(region)
+
+    if not isinstance(country_data, dict):
+        return None
+
+    provider_groups = {}
+
+    for category in ("flatrate", "rent", "buy", "free", "ads"):
+        provider_groups[category] = [
+            {
+                "provider_id": provider.get("provider_id"),
+                "provider_name": provider.get("provider_name"),
+                "logo_path": provider.get("logo_path"),
+                "display_priority": provider.get("display_priority"),
+            }
+            for provider in country_data.get(category, [])
+            if provider.get("provider_name")
+        ]
+
+    return {
+        "region": region,
+        "link": country_data.get("link"),
+        "providers": provider_groups,
+        "source": "TMDB",
+    }

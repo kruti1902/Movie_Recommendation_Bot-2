@@ -114,3 +114,243 @@ def test_movie_details_use_database_for_gemini_explanation(monkeypatch):
     assert "Dangal" in captured["prompt"]
     assert "Hindi" in captured["prompt"]
     assert "8.3" in captured["prompt"]
+
+
+def _movie_reference_context():
+    from app.chatbot.conversation_context import (
+        create_conversation_context,
+        update_recommendation_history,
+    )
+
+    context = create_conversation_context()
+    movies = [
+        {"id": 1, "title": "Dangal", "release_year": 2016},
+        {"id": 2, "title": "Airlift", "release_year": 2016},
+        {"id": 3, "title": "3 Idiots", "release_year": 2009},
+    ]
+
+    return update_recommendation_history(
+        context,
+        movie_ids=[1, 2, 3],
+        movie_titles=["Dangal", "Airlift", "3 Idiots"],
+        movies=movies,
+    )
+
+
+def test_resolve_second_recommended_movie():
+    context = _movie_reference_context()
+
+    result = chat._resolve_movie_reference(
+        "Tell me about the second one",
+        context,
+    )
+
+    assert result == "Airlift"
+    assert context["selected_movie"]["id"] == 2
+
+
+def test_resolve_last_recommended_movie():
+    context = _movie_reference_context()
+
+    result = chat._resolve_movie_reference(
+        "Tell me about the last movie",
+        context,
+    )
+
+    assert result == "3 Idiots"
+    assert context["selected_movie"]["id"] == 3
+
+
+def test_resolve_pronoun_using_selected_movie():
+    context = _movie_reference_context()
+
+    from app.chatbot.conversation_context import select_recommended_movie
+    select_recommended_movie(context, position=2)
+
+    result = chat._resolve_movie_reference(
+        "Tell me its story",
+        context,
+    )
+
+    assert result == "Airlift"
+
+
+def test_resolve_director_follow_up_reference():
+    context = _movie_reference_context()
+
+    from app.chatbot.conversation_context import select_recommended_movie
+    select_recommended_movie(context, position=1)
+
+    result = chat._resolve_movie_reference(
+        "Who directed it?",
+        context,
+    )
+
+    assert result == "Dangal"
+
+
+def test_invalid_position_does_not_select_a_movie():
+    context = _movie_reference_context()
+
+    result = chat._resolve_movie_reference(
+        "Tell me about the tenth one",
+        context,
+    )
+
+    assert result is None
+    assert context["selected_movie"] is None
+
+
+def test_complete_multiturn_movie_conversation(monkeypatch):
+    movies = [
+        {
+            "id": 101,
+            "title": "Airlift",
+            "release_year": 2016,
+            "language": "Hindi",
+            "rating": 7.9,
+        },
+        {
+            "id": 102,
+            "title": "Dangal",
+            "release_year": 2016,
+            "language": "Hindi",
+            "rating": 8.3,
+        },
+    ]
+
+    monkeypatch.setattr(
+        chat,
+        "parse_user_query",
+        lambda *args, **kwargs: {"intent": "recommendation"},
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "_merge_selected_filters",
+        lambda parsed_query, **kwargs: parsed_query,
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "_is_movie_search_request",
+        lambda message: False,
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "_needs_clarification",
+        lambda parsed_query: False,
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "_should_generate_recommendations",
+        lambda parsed_query: True,
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "get_recommendations",
+        lambda **kwargs: {
+            "success": True,
+            "recommendations": movies,
+            "filters_applied": {},
+        },
+    )
+
+    monkeypatch.setattr(
+        chat,
+        "generate_recommendation_response",
+        lambda **kwargs: "Here are two movies: Airlift and Dangal.",
+    )
+
+    detail_calls = []
+
+    def fake_movie_details(title):
+        detail_calls.append(title)
+        return {
+            "title": "Dangal",
+            "release_year": 2016,
+            "language": "Hindi",
+            "rating": 8.3,
+        }
+
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_details",
+        fake_movie_details,
+    )
+
+    explanation_calls = []
+
+    def fake_movie_explanation(
+        user_message,
+        requested_title,
+        movie,
+    ):
+        explanation_calls.append(
+            {
+                "user_message": user_message,
+                "requested_title": requested_title,
+                "movie": movie,
+            }
+        )
+        return f"Answer about {requested_title}."
+
+    monkeypatch.setattr(
+        chat,
+        "_generate_gemini_movie_explanation",
+        fake_movie_explanation,
+    )
+
+    # Turn 1: Get recommendations.
+    first = chat.process_chat_message(
+        "Suggest romantic movies"
+    )
+
+    assert first["success"] is True
+    assert [m["title"] for m in first["recommendations"]] == [
+        "Airlift",
+        "Dangal",
+    ]
+
+    context = first["conversation_context"]
+
+    assert len(context["last_recommendation_movies"]) == 2
+
+    # Turn 2: Ask about the second recommendation.
+    second = chat.process_chat_message(
+        "Tell me about the second one",
+        conversation_context=context,
+    )
+
+    assert second["success"] is True
+    assert detail_calls[-1] == "Dangal"
+    assert second["conversation_context"]["selected_movie"]["title"] == "Dangal"
+
+    # Turn 3: Use a pronoun to refer to the same movie.
+    third = chat.process_chat_message(
+        "Who directed it?",
+        conversation_context=second["conversation_context"],
+    )
+
+    assert third["success"] is True
+    assert detail_calls[-1] == "Dangal"
+
+    assert [call["requested_title"] for call in explanation_calls] == [
+        "Dangal",
+        "Dangal",
+    ]
+
+    history = third["conversation_context"]["conversation_history"]
+
+    assert any(
+        item.get("message") == "Tell me about the second one"
+        for item in history
+    )
+
+    assert any(
+        item.get("message") == "Who directed it?"
+        for item in history
+    )

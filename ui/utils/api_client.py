@@ -246,3 +246,4 @@ def check_backend_health():
         endpoint=HEALTH_ENDPOINT,
         timeout=15,
     )
+ 
