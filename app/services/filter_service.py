@@ -291,11 +291,22 @@ def matches_release_year(
 # RUNTIME FILTER
 # --------------------------------------------------
 
-def matches_runtime(movie, max_runtime=None, min_runtime=None):
-    """Check movie duration preferences."""
+def matches_runtime(
+    movie,
+    max_runtime=None,
+    min_runtime=None,
+    duration_preference=None,
+):
+    """Check explicit and qualitative movie duration preferences."""
 
+    # Explicit runtime constraints take priority.
     if max_runtime is None and min_runtime is None:
-        return True
+        if duration_preference == "short":
+            max_runtime = 100
+        elif duration_preference == "long":
+            min_runtime = 150
+        else:
+            return True
 
     runtime = get_movie_value(movie, "runtime")
 
@@ -638,6 +649,9 @@ def apply_movie_filters(movies, parsed_query=None):
 
     max_runtime = get_preference(parsed_query, "max_runtime")
     min_runtime = get_preference(parsed_query, "min_runtime")
+    duration_preference = get_preference(
+        parsed_query, "duration_preference"
+    )
 
     min_rating = get_preference(parsed_query, "min_rating")
     max_rating = get_preference(parsed_query, "max_rating")
@@ -686,7 +700,10 @@ def apply_movie_filters(movies, parsed_query=None):
         (
             "runtime",
             lambda movie: matches_runtime(
-                movie, max_runtime, min_runtime
+                movie,
+                max_runtime,
+                min_runtime,
+                duration_preference,
             ),
         ),
         (
@@ -803,6 +820,7 @@ def get_filter_summary(parsed_query):
         "max_year",
         "max_runtime",
         "min_runtime",
+        "duration_preference",
         "min_rating",
         "max_rating",
         "content_rating",

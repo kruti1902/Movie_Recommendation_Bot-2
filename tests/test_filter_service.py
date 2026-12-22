@@ -189,3 +189,42 @@ def test_filters_can_be_combined(movies):
 
 def test_empty_movie_list():
     assert apply_movie_filters([], {"language": "Hindi"}) == []
+
+
+def test_short_duration_preference(movies):
+    movies.append({
+        "id": 4,
+        "title": "Short Film",
+        "runtime": 95,
+    })
+
+    result = apply_movie_filters(
+        movies,
+        {"duration_preference": "short"},
+    )
+
+    assert get_titles(result) == ["Short Film"]
+
+
+def test_long_duration_preference(movies):
+    result = apply_movie_filters(
+        movies,
+        {"duration_preference": "long"},
+    )
+
+    assert get_titles(result) == [
+        "Zindagi Na Milegi Dobara",
+        "The Dark Knight",
+    ]
+
+
+def test_explicit_runtime_limit_overrides_duration_preference(movies):
+    result = apply_movie_filters(
+        movies,
+        {
+            "duration_preference": "short",
+            "max_runtime": 140,
+        },
+    )
+
+    assert get_titles(result) == ["Aashiqui 2"]
