@@ -76,12 +76,25 @@ def normalize_list(value):
             if normalize_text(item)
         ))
 
+    if isinstance(value, dict):
+        # Support TMDB genre objects and JSON dictionaries.
+        if "name" in value:
+            return normalize_list(value["name"])
+
+        normalized = []
+
+        for item in value.values():
+            if item is not None:
+                normalized.extend(normalize_list(item))
+
+        return list(dict.fromkeys(normalized))
+
     if isinstance(value, (list, tuple, set)):
         normalized = []
 
         for item in value:
             if item is not None:
-                normalized.extend(normalize_list(str(item)))
+                normalized.extend(normalize_list(item))
 
         return list(dict.fromkeys(normalized))
 
@@ -491,11 +504,7 @@ GENRE_ALIASES = {
 
 
 def calculate_genre_score(movie, preferences):
-    """Calculate genre preference matching."""
-
-    desired = normalize_list(
-        preferences.get("genres")
-    )
+    desired = normalize_list(preferences.get("genres"))
 
     if not desired:
         return 0.5
@@ -505,23 +514,25 @@ def calculate_genre_score(movie, preferences):
     if not actual:
         return 0.5
 
-    matches = 0
+    matched_desired = set()
+    matched_actual = set()
 
     for genre in desired:
-        accepted = GENRE_ALIASES.get(
-            genre,
-            {genre},
-        )
+        accepted = GENRE_ALIASES.get(genre, {genre})
+        matches = accepted.intersection(actual)
 
-        if accepted.intersection(actual):
-            matches += 1
+        if matches:
+            matched_desired.add(genre)
+            matched_actual.update(matches)
 
-    return min(matches / len(desired), 1.0)
+    recall = len(matched_desired) / len(desired)
+    precision = len(matched_actual) / len(actual)
 
+    return round(
+        (0.70 * recall) + (0.30 * precision),
+        4,
+    )
 
-# =====================================================
-# 7. INTENSITY SCORE
-# =====================================================
 
 def calculate_intensity_score(movie, preferences):
     """Compare requested intensity with movie intensity."""
@@ -1061,12 +1072,17 @@ def _diversity_similarity(first, second):
     return sum(score * weight for score, weight in components) / total_weight
 
 
-def diversify_ranked_movies(ranked_movies, top_k, diversity_weight=0.20):
+def diversify_ranked_movies(
+    ranked_movies,
+    top_k,
+    diversity_weight=0.05,
+    relevance_window=0.03,
+):
     """
-    Greedily balance relevance and content diversity.
+    Balance relevance and diversity.
 
-    Higher relevance remains the priority; similarity to already
-    selected movies creates a modest penalty.
+    Diversity can reorder only movies whose relevance scores
+    are within the configured relevance window.
     """
     if not ranked_movies:
         return []
@@ -1075,10 +1091,22 @@ def diversify_ranked_movies(ranked_movies, top_k, diversity_weight=0.20):
     selected = []
 
     while remaining and len(selected) < top_k:
-        best_index = 0
+        highest_relevance = max(
+            safe_number(item.get("score"), 0.0)
+            for item in remaining
+        )
+
+        eligible = [
+            (index, candidate)
+            for index, candidate in enumerate(remaining)
+            if safe_number(candidate.get("score"), 0.0)
+            >= highest_relevance - relevance_window
+        ]
+
+        best_index = eligible[0][0]
         best_score = float("-inf")
 
-        for index, candidate in enumerate(remaining):
+        for index, candidate in eligible:
             relevance = safe_number(candidate.get("score"), 0.0)
 
             redundancy = max(
@@ -1219,7 +1247,7 @@ def rank_movies(
     return diversify_ranked_movies(
         ranked_movies,
         top_k=top_k,
-        diversity_weight=0.20,
+        diversity_weight=0.05,
     )
 
 

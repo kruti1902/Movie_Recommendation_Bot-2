@@ -671,6 +671,30 @@ def test_recommend_respects_limit(
     assert len(results) == 2
 
 
+def test_recommend_can_return_all_candidates(
+    recommender,
+    movies,
+):
+    recommender.tfidf_index.results = [
+        {"movie": movie, "tfidf_score": 0.8}
+        for movie in movies
+    ]
+
+    limited = recommender.recommend(
+        "movies",
+        limit=1,
+    )
+
+    complete = recommender.recommend(
+        "movies",
+        limit=1,
+        return_all_candidates=True,
+    )
+
+    assert len(limited) == 1
+    assert len(complete) == len(movies)
+
+
 def test_recommend_excludes_movie_ids(
     recommender,
     movies,
@@ -807,3 +831,59 @@ def test_index_statistics_after_fit(
 
 def test_math_module_is_available():
     assert math.isfinite(1.0)
+
+
+def test_reference_similarity_uses_plot_and_ignores_titles():
+    movies = [
+        {
+            "id": 101,
+            "title": "Dangal",
+            "overview": "A father trains his daughters to become champion wrestlers.",
+            "genres": ["Drama", "Sport"],
+        },
+        {
+            "id": 102,
+            "title": "The Wrestling Family",
+            "overview": "A father trains his daughters to become champion wrestlers.",
+            "genres": ["Drama", "Sport"],
+        },
+        {
+            "id": 103,
+            "title": "Unrelated Crime Story",
+            "overview": "Dangal is mentioned here. A detective investigates a criminal gang.",
+            "genres": ["Crime", "Thriller"],
+        },
+    ]
+
+    tfidf_index = hybrid_module.TfidfMovieIndex().fit(movies)
+    instance = HybridMovieRecommender(
+        tfidf_index=tfidf_index,
+        knn_index=FakeKnnIndex(),
+    )
+
+    candidates = [
+        {
+            "movie": movies[1],
+            "tfidf_score": 0.0,
+            "knn_score": 0.0,
+            "semantic_score": 0.0,
+        },
+        {
+            "movie": movies[2],
+            "tfidf_score": 0.0,
+            "knn_score": 0.0,
+            "semantic_score": 0.0,
+        },
+    ]
+
+    instance._score_candidates_against_reference(
+        candidates,
+        reference_movie_id=101,
+    )
+
+    relevant_score = candidates[0]["tfidf_score"]
+    unrelated_score = candidates[1]["tfidf_score"]
+
+    assert relevant_score > unrelated_score
+    assert candidates[0]["knn_score"] == relevant_score
+    assert candidates[1]["knn_score"] == unrelated_score

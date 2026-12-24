@@ -18,7 +18,7 @@ from numbers import Real
 
 import numpy as np
 
-from app.ml.tfidf_engine import TfidfMovieIndex
+from app.ml.tfidf_engine import TfidfMovieIndex, flatten_value
 from app.ml.knn_engine import KnnMovieIndex
 
 
@@ -146,6 +146,18 @@ class HybridMovieRecommender:
             self.weights = dict(weights)
 
         self._validate_weights()
+        self._movie_index_by_id = self._build_movie_index()
+
+    def _build_movie_index(self):
+        """Map database movie IDs to their TF-IDF matrix positions."""
+        if self.tfidf_index is None:
+            return {}
+
+        return {
+            movie_id: index
+            for index, movie in enumerate(self.tfidf_index.movies)
+            if (movie_id := get_movie_value(movie, "id")) is not None
+        }
 
     # --------------------------------------------------
     # VALIDATE WEIGHTS
@@ -206,6 +218,7 @@ class HybridMovieRecommender:
         # Replace current indexes only after successful fitting.
         self.tfidf_index = new_tfidf_index
         self.knn_index = new_knn_index
+        self._movie_index_by_id = self._build_movie_index()
 
         logger.info(
             "Hybrid engine initialized with %s movies.",
@@ -414,6 +427,98 @@ class HybridMovieRecommender:
 
         return list(candidates.values())
 
+    def _score_candidates_against_reference(
+        self,
+        candidates,
+        reference_movie_id,
+    ):
+        """Score similar movies using plot and theme text, not titles."""
+
+        reference_index = self._movie_index_by_id.get(reference_movie_id)
+
+        if reference_index is None:
+            logger.warning(
+                "Reference movie ID %s is missing from the TF-IDF index.",
+                reference_movie_id,
+            )
+            return candidates
+
+        vectorizer = getattr(self.tfidf_index, "vectorizer", None)
+
+        if vectorizer is None or not hasattr(vectorizer, "transform"):
+            logger.warning("TF-IDF vectorizer is unavailable for reference scoring.")
+            return candidates
+
+        reference_movie = self.tfidf_index.movies[reference_index]
+
+        reference_fields = (
+            ("overview", 2),
+            ("storyline", 2),
+            ("tagline", 1),
+            ("genres", 2),
+            ("themes", 2),
+            ("emotional_experiences", 2),
+            ("mood_tags", 2),
+            ("emotional_tone", 1),
+        )
+
+        def build_reference_text(movie):
+            parts = []
+
+            for field, weight in reference_fields:
+                value = flatten_value(
+                    get_movie_value(movie, field)
+                ).strip()
+
+                if value:
+                    parts.extend([value] * weight)
+
+            return " ".join(parts)
+
+        reference_text = build_reference_text(reference_movie)
+
+        if not reference_text:
+            logger.warning(
+                "Reference movie %s has no plot or theme text.",
+                reference_movie_id,
+            )
+            return candidates
+
+        candidate_items = []
+        documents = [reference_text]
+
+        for item in candidates:
+            # Do not retain global title-query scores in similar-movie mode.
+            item["tfidf_score"] = 0.0
+            item["knn_score"] = 0.0
+
+            candidate_text = build_reference_text(item.get("movie"))
+
+            if candidate_text:
+                candidate_items.append(item)
+                documents.append(candidate_text)
+
+        if not candidate_items:
+            logger.info("No candidates have plot or theme text.")
+            return candidates
+
+        vectors = vectorizer.transform(documents)
+        similarities = (
+            vectors[0:1] @ vectors[1:].T
+        ).toarray().ravel()
+
+        for item, similarity in zip(candidate_items, similarities):
+            score = normalize_score(similarity)
+            item["tfidf_score"] = score
+            item["knn_score"] = score
+
+        logger.info(
+            "Plot and theme similarity calculated for %s candidates.",
+            len(candidate_items),
+        )
+
+        return candidates
+
     def _calculate_hybrid_scores(self, candidates):
         """Calculate weighted scores using each movie's available sources."""
 
@@ -457,6 +562,8 @@ class HybridMovieRecommender:
         limit=10,
         semantic_results=None,
         exclude_ids=None,
+        reference_movie_id=None,
+        return_all_candidates=False,
     ):
         """Generate ranked hybrid movie recommendations."""
 
@@ -504,6 +611,12 @@ class HybridMovieRecommender:
 
         scoring_started = time.perf_counter()
 
+        if reference_movie_id is not None:
+            candidates = self._score_candidates_against_reference(
+                candidates,
+                reference_movie_id,
+            )
+
         candidates = self._calculate_hybrid_scores(candidates)
 
         logger.info(
@@ -535,7 +648,10 @@ class HybridMovieRecommender:
                 "knn_score": item["knn_score"],
                 "semantic_score": item["semantic_score"],
             }
-            for item in candidates[:limit]
+            for item in (
+                candidates if return_all_candidates
+                else candidates[:limit]
+            )
         ]
 
         logger.info(

@@ -95,3 +95,124 @@ def test_empty_local_message_returns_default():
     assert result["intent"] == "general_conversation"
     assert result["current_emotions"] == []
     assert result["desired_experiences"] == []
+
+
+def test_simple_conversation_skips_gemini_extraction(monkeypatch):
+    calls = []
+
+    def track_gemini_call(prompt):
+        calls.append(prompt)
+        raise RuntimeError("Unexpected Gemini call")
+
+    monkeypatch.setattr(
+        extractor,
+        "generate_response",
+        track_gemini_call,
+    )
+
+    result = extractor.extract_emotion_and_intent("Hi")
+
+    assert result["intent"] == "general_conversation"
+    assert calls == []
+
+
+def test_movie_recommendation_still_uses_gemini(monkeypatch):
+    calls = []
+
+    def fake_gemini(prompt):
+        calls.append(prompt)
+        return '{"intent": "genre_based_recommendation", "genres": ["Romance"], "confidence": 0.95}'
+
+    monkeypatch.setattr(
+        extractor,
+        "generate_response",
+        fake_gemini,
+    )
+
+    result = extractor.extract_emotion_and_intent(
+        "Recommend a romantic movie"
+    )
+
+    assert calls
+    assert result["intent"] == "genre_based_recommendation"
+    assert "Romance" in result["genres"]
+
+
+def test_local_extraction_understands_comforting_ending():
+    result = extractor.extract_emotion_locally(
+        "Recommend a movie with a comforting ending"
+    )
+
+    assert result["ending_preference"] == "happy"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "no thank you",
+        "no thanks",
+        "No, thank you.",
+        "No, thanks!",
+        "not now",
+    ],
+)
+def test_polite_refusals_skip_gemini(monkeypatch, message):
+    def unexpected_gemini_call(prompt):
+        raise AssertionError("Gemini should not be called")
+
+    monkeypatch.setattr(
+        extractor,
+        "generate_response",
+        unexpected_gemini_call,
+    )
+
+    result = extractor.extract_emotion_and_intent(message)
+
+    assert result["intent"] == "general_conversation"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Hello!",
+        "Hey there",
+        "Good morning",
+        "How are you?",
+        "What's up?",
+        "Thank you so much",
+        "You're welcome",
+        "Okay",
+        "Got it!",
+        "Sounds good",
+        "Perfect!",
+        "Bye",
+        "Goodbye!",
+        "See you later",
+        "Take care",
+        "Have a nice day",
+        "That's all",
+    ],
+)
+def test_common_social_messages_skip_gemini(monkeypatch, message):
+    def unexpected_gemini_call(prompt):
+        raise AssertionError("Gemini should not be called for social messages")
+
+    monkeypatch.setattr(
+        extractor,
+        "generate_response",
+        unexpected_gemini_call,
+    )
+
+    result = extractor.extract_emotion_and_intent(message)
+
+    assert result["intent"] == "general_conversation"
+
+
+def test_greeting_with_movie_request_is_not_treated_as_social_only():
+    result = extractor.extract_emotion_and_intent(
+        "Hi, recommend a Hindi comedy movie"
+    )
+
+    assert result["intent"] == "genre_based_recommendation"
+    assert "Comedy" in result["genres"]
+    assert result["language"] == "Hindi"

@@ -66,6 +66,19 @@ def normalize_text(value):
     return re.sub(r"\s+", " ", value)
 
 
+def contains_normalized_term(text, term):
+    """Match a complete word or phrase, not an arbitrary substring."""
+
+    text = normalize_text(text)
+    term = normalize_text(term)
+
+    if not text or not term:
+        return False
+
+    pattern = rf"(?<!\w){re.escape(term)}(?!\w)"
+    return re.search(pattern, text) is not None
+
+
 def normalize_list(value):
     """Convert strings or collections into normalized lists."""
 
@@ -684,8 +697,7 @@ def matches_avoid_preferences(movie, avoid_preferences):
         )
 
         if any(
-            requested == actual
-            or requested in actual
+            contains_normalized_term(actual, requested)
             for requested in emotional_terms
             for actual in emotional_values
         ):
@@ -698,12 +710,12 @@ def matches_avoid_preferences(movie, avoid_preferences):
         )
 
         if any(
-            term == value or term in value
+            contains_normalized_term(value, term)
             for value in searchable_values
         ):
             return False
 
-        if term and term in movie_text:
+        if contains_normalized_term(movie_text, term):
             return False
 
     return True

@@ -73,6 +73,7 @@ def get_api_base_url():
 API_BASE_URL = get_api_base_url()
 
 CHAT_ENDPOINT = f"{API_BASE_URL}/chat"
+CHAT_STREAM_ENDPOINT = f"{API_BASE_URL}/chat/stream"
 RECOMMEND_ENDPOINT = f"{API_BASE_URL}/recommend"
 RESET_ENDPOINT = f"{API_BASE_URL}/reset-chat"
 HEALTH_ENDPOINT = f"{API_BASE_URL}/health"
@@ -188,11 +189,123 @@ def send_chat_message(
         "selected_filters": selected_filters or {},
     }
 
+    if conversation_id:
+        payload["conversation_id"] = str(conversation_id)
+
     return make_api_request(
         method="POST",
         endpoint=CHAT_ENDPOINT,
         payload=payload,
     )
+
+
+
+def send_chat_message_stream(
+    message,
+    conversation_context=None,
+    limit=10,
+    selected_filters=None,
+    conversation_id=None,
+    on_chunk=None,
+):
+    """Send a chat request and receive progressive SSE responses."""
+
+    payload = {
+        "message": message,
+        "conversation_context": conversation_context or {},
+        "limit": limit,
+        "selected_filters": selected_filters or {},
+    }
+
+    if conversation_id:
+        payload["conversation_id"] = str(conversation_id)
+
+    current_event = None
+    result = None
+
+    try:
+        with requests.post(
+            CHAT_STREAM_ENDPOINT,
+            json=payload,
+            stream=True,
+            timeout=(10, REQUEST_TIMEOUT),
+            headers={"Accept": "text/event-stream"},
+        ) as response:
+
+            response.raise_for_status()
+            response.encoding = "utf-8"
+
+            for line in response.iter_lines(decode_unicode=True):
+                if not line:
+                    continue
+
+                if line.startswith("event:"):
+                    current_event = line[6:].strip()
+
+                elif line.startswith("data:"):
+                    data = line[5:].strip()
+
+                    try:
+                        event_data = __import__("json").loads(data)
+                    except ValueError:
+                        logger.warning("Invalid SSE event data received.")
+                        continue
+
+                    if current_event == "chunk":
+                        chunk = event_data.get("text", "")
+
+                        if chunk and callable(on_chunk):
+                            on_chunk(chunk)
+
+                    elif current_event == "complete":
+                        result = event_data
+
+                    elif current_event == "error":
+                        return {
+                            "success": False,
+                            "message": event_data.get(
+                                "message",
+                                "Something went wrong. Please try again.",
+                            ),
+                        }
+
+                    current_event = None
+
+        if isinstance(result, dict):
+            return result
+
+        return {
+            "success": False,
+            "message": "The streaming connection ended before completion.",
+        }
+
+    except requests.exceptions.Timeout:
+        logger.exception("FeelFlix streaming request timed out.")
+        return {
+            "success": False,
+            "message": "The server took too long to respond. Please try again.",
+        }
+
+    except requests.exceptions.ConnectionError:
+        logger.exception("Unable to connect to FeelFlix streaming endpoint.")
+        return {
+            "success": False,
+            "message": "Cannot connect to FeelFlix backend. Please check the connection.",
+        }
+
+    except requests.exceptions.HTTPError as error:
+        logger.error("FeelFlix streaming HTTP error: %s", error)
+        return {
+            "success": False,
+            "message": "The server returned an error.",
+        }
+
+    except requests.exceptions.RequestException:
+        logger.exception("Unexpected streaming network error.")
+        return {
+            "success": False,
+            "message": "An unexpected network error occurred.",
+        }
 
 
 # --------------------------------------------------

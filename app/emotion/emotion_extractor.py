@@ -45,6 +45,7 @@ def get_default_extraction() -> Dict[str, Any]:
         "release_year": None,
         "avoid": [],
         "movie_title_query": None,
+        "movie_titles": [],
         "confidence": 0.0,
         "clarification_needed": False,
         "clarification_question": None,
@@ -161,6 +162,15 @@ MOVIE TITLE VS MOOD:
 - "Happy movie" or "movies that make me happy" means a mood recommendation.
 - "Tell me about Happy" means a movie-details request.
 - Use movie_title_query only when the user clearly refers to a title.
+
+- For movie comparisons, extract every explicitly named movie into movie_titles.
+- Example: "Compare Dangal and Airlift."
+  intent: movie_comparison
+  movie_titles: ["Dangal", "Airlift"]
+- Preserve the exact movie titles without translating or guessing.
+- Extract at least two titles when explicitly comparing movies.
+- Never put comparison titles into movie_title_query.
+- For a single movie-details request, use movie_title_query and leave movie_titles empty.
 
 ============================================================
 A. CURRENT EMOTION VS DESIRED MOVIE EXPERIENCE
@@ -515,6 +525,7 @@ Return exactly this structure:
     "release_year": null,
     "avoid": [],
     "movie_title_query": null,
+    "movie_titles": [],
     "confidence": 0.0,
     "clarification_needed": false,
     "clarification_question": null
@@ -970,6 +981,11 @@ def validate_extraction(
     result["movie_title_query"] = normalize_string(
         result.get("movie_title_query")
     )
+
+    # MOVIE COMPARISON TITLES
+    result["movie_titles"] = clean_string_list(
+        result.get("movie_titles")
+    )[:5]
 
     # CONFIDENCE
     confidence = result.get("confidence", 0.0)
@@ -1427,7 +1443,7 @@ def extract_emotion_locally(
     ending_patterns = [
         ("bittersweet", r"\b(bittersweet ending)\b"),
         ("hopeful", r"\b(hopeful ending|ends hopefully)\b"),
-        ("happy", r"\b(happy ending|good ending|positive ending)\b"),
+        ("happy", r"\b(happy ending|good ending|positive ending|comforting ending|reassuring ending|feel[- ]good ending)\b"),
         ("tragic", r"\b(tragic ending)\b"),
         ("sad", r"\b(sad ending|heartbreaking ending)\b"),
         ("open", r"\b(open ending|ambiguous ending)\b"),
@@ -1647,8 +1663,34 @@ def extract_emotion_locally(
 
     # INTENT CLASSIFICATION
 
+    comparison_match = re.search(
+        r"\b(?:compare|comparison of|difference between)\s+"
+        r"(.+?)\s+"
+        r"(?:and|with|versus|vs\.?|to)\s+"
+        r"(.+?)\s*[?.!]*$",
+        original_message,
+        re.IGNORECASE,
+    )
+
+    if not comparison_match:
+        comparison_match = re.search(
+            r"^\s*(.+?)\s+(?:versus|vs\.?)\s+"
+            r"(.+?)\s*[?.!]*$",
+            original_message,
+            re.IGNORECASE,
+        )
+
+    if comparison_match and re.search(
+        r"\b(compare|comparison|difference between|versus|vs\.?)\b",
+        message,
+    ):
+        result["movie_titles"] = clean_string_list([
+            comparison_match.group(1).strip(),
+            comparison_match.group(2).strip(),
+        ])[:5]
+
     if re.search(
-        r"\b(compare|comparison|difference between)\b",
+        r"\b(compare|comparison|difference between|versus|vs\.?)\b",
         message,
     ):
         result["intent"] = "movie_comparison"
@@ -1741,6 +1783,177 @@ def extract_emotion_and_intent(
 
     user_message = user_message.strip()
     started = time.perf_counter()
+
+    # FAST PATH: clearly social conversation does not need
+    # a separate Gemini intent-extraction request.
+    simple_conversation_patterns = (
+        # Greetings and chat openings
+        r"hi[!.]?",
+        r"hello[!.]?",
+        r"hey[!.]?",
+        r"hi there[!.]?",
+        r"hello there[!.]?",
+        r"hey there[!.]?",
+        r"good morning[!.]?",
+        r"good afternoon[!.]?",
+        r"good evening[!.]?",
+        r"good night[!.]?",
+        r"morning[!.]?",
+        r"afternoon[!.]?",
+        r"evening[!.]?",
+        r"how are you[?.!]?",
+        r"how are you doing[?.!]?",
+        r"how's it going[?.!]?",
+        r"what's up[?.!]?",
+        r"whats up[?.!]?",
+        r"how have you been[?.!]?",
+        r"nice to meet you[!.]?",
+
+        # Thanks and polite refusals
+        r"thank you[!.]?",
+        r"thanks[!.]?",
+        r"thanks a lot[!.]?",
+        r"thank you so much[!.]?",
+        r"many thanks[!.]?",
+        r"no thank you[!.]?",
+        r"no thanks[!.]?",
+        r"no[,.!\\s]+thank you[.!]?",
+        r"no[,.!\\s]+thanks[.!]?",
+        r"not now[.!]?",
+        r"you are welcome[!.]?",
+        r"you're welcome[!.]?",
+        r"welcome[!.]?",
+        r"my pleasure[!.]?",
+        r"please[!.]?",
+        r"sorry[!.]?",
+        r"i am sorry[!.]?",
+        r"i'm sorry[!.]?",
+
+        # Acknowledgements
+        r"ok[!.]?",
+        r"okay[!.]?",
+        r"alright[!.]?",
+        r"all right[!.]?",
+        r"got it[!.]?",
+        r"understood[!.]?",
+        r"sure[!.]?",
+        r"perfect[!.]?",
+        r"great[!.]?",
+        r"awesome[!.]?",
+        r"cool[!.]?",
+        r"sounds good[!.]?",
+        r"that's fine[!.]?",
+        r"thats fine[!.]?",
+        r"no problem[!.]?",
+        r"fine[!.]?",
+        r"yes[!.]?",
+        r"yeah[!.]?",
+        r"yep[!.]?",
+        r"no[!.]?",
+        r"nope[!.]?",
+
+        # Conversation closings
+        r"bye[!.]?",
+        r"goodbye[!.]?",
+        r"bye bye[!.]?",
+        r"see you[!.]?",
+        r"see you later[!.]?",
+        r"talk to you later[!.]?",
+        r"catch you later[!.]?",
+        r"take care[!.]?",
+        r"have a nice day[!.]?",
+        r"have a good day[!.]?",
+        r"have a good evening[!.]?",
+        r"have a good night[!.]?",
+        r"until next time[!.]?",
+        r"that's all[!.]?",
+        r"thats all[!.]?",
+        r"nothing else[!.]?",
+
+        # Casual conversation
+        r"tell me a joke",
+        r"how is your day[?.!]?",
+        r"how's your day[?.!]?",
+        r"what can you do[?.!]?",
+    )
+
+    is_simple_conversation = any(
+        re.fullmatch(pattern, user_message, re.IGNORECASE)
+        for pattern in simple_conversation_patterns
+    )
+
+    has_pending_clarification = (
+        isinstance(conversation_context, dict)
+        and bool(conversation_context.get("pending_clarification"))
+    )
+
+    if is_simple_conversation and not has_pending_clarification:
+        result = extract_emotion_locally(
+            user_message=user_message,
+            conversation_context=conversation_context,
+        )
+
+        if result.get("intent") == "general_conversation":
+            logger.info(
+                "PERF local_conversation_fast_path_ms=%.2f",
+                (time.perf_counter() - started) * 1000,
+            )
+            return result
+
+    # FAST PATH: explicit, independent movie-filter requests.
+    # Keep Gemini for ambiguous requests and conversational follow-ups.
+    follow_up_patterns = (
+        r"\b(more|another|those|them|these|same|similar|"
+        r"like these|like that|instead|also|continue|again)\b",
+    )
+
+    is_follow_up = any(
+        re.search(pattern, user_message, re.IGNORECASE)
+        for pattern in follow_up_patterns
+    )
+
+    is_explicit_recommendation = bool(
+        re.search(
+            r"\b(recommend|suggest|show me|find me)\b",
+            user_message,
+            re.IGNORECASE,
+        )
+    )
+
+    if (
+        not has_pending_clarification
+        and not is_follow_up
+        and is_explicit_recommendation
+    ):
+        local_result = extract_emotion_locally(
+            user_message=user_message,
+            conversation_context=conversation_context,
+        )
+
+        explicit_filter_count = sum([
+            bool(local_result.get("genres")),
+            bool(local_result.get("language")),
+            bool(local_result.get("release_year")),
+            local_result.get("ending_preference") not in (None, "any"),
+            bool(local_result.get("avoid")),
+        ])
+
+        has_explicit_filters = explicit_filter_count >= 2
+
+        if (
+            local_result.get("intent")
+            in {
+                "genre_based_recommendation",
+                "emotion_based_recommendation",
+                "story_based_recommendation",
+            }
+            and has_explicit_filters
+        ):
+            logger.info(
+                "PERF local_recommendation_fast_path_ms=%.2f",
+                (time.perf_counter() - started) * 1000,
+            )
+            return local_result
 
     try:
         prompt = build_extraction_prompt(

@@ -12,9 +12,14 @@ Provides API endpoints for:
 """
 
 import logging
+import json
+import queue
+import threading
+from uuid import UUID
 from typing import Optional, Dict, Any
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.db import test_database_connection
@@ -26,6 +31,7 @@ from app.chatbot.chat import (
 )
 
 from app.chatbot.query_parser import parse_user_query
+from app.chatbot.session_store import get_session, save_session, delete_session
 
 from app.services.recommendation_service import (
     get_recommendations,
@@ -93,6 +99,7 @@ class ChatRequest(BaseModel):
     )
 
     conversation_context: Optional[Dict[str, Any]] = None
+    conversation_id: Optional[UUID] = None
 
     # Optional filters selected in the Streamlit sidebar.
     selected_filters: Optional[Dict[str, Any]] = None
@@ -102,6 +109,12 @@ class ChatRequest(BaseModel):
         ge=1,
         le=100,
     )
+
+
+class ResetChatRequest(BaseModel):
+    """Incoming conversation reset request."""
+
+    conversation_id: Optional[UUID] = None
 
 
 class RecommendationRequest(BaseModel):
@@ -304,12 +317,34 @@ def chat(request: ChatRequest):
         )
 
         # ----------------------------------------------------
+        # RESTORE CONVERSATION CONTEXT FROM REDIS
+        # ----------------------------------------------------
+
+        conversation_id = (
+            str(request.conversation_id)
+            if request.conversation_id
+            else None
+        )
+
+        stored_context = (
+            get_session(conversation_id)
+            if conversation_id
+            else None
+        )
+
+        conversation_context = (
+            stored_context
+            if isinstance(stored_context, dict)
+            else request.conversation_context or {}
+        )
+
+        # ----------------------------------------------------
         # PROCESS THROUGH CENTRAL CHATBOT CONTROLLER
         # ----------------------------------------------------
 
         result = process_chat_message(
             user_message=user_message,
-            conversation_context=request.conversation_context,
+            conversation_context=conversation_context,
             selected_filters=request.selected_filters or {},
             limit=request.limit,
         )
@@ -354,8 +389,18 @@ def chat(request: ChatRequest):
 
         conversation_context = result.get(
             "conversation_context",
-            request.conversation_context or {},
+            conversation_context,
         )
+
+        # ----------------------------------------------------
+        # SAVE UPDATED CONVERSATION CONTEXT TO REDIS
+        # ----------------------------------------------------
+
+        if conversation_id:
+            save_session(
+                conversation_id,
+                conversation_context,
+            )
 
         # ----------------------------------------------------
         # RETURN API RESPONSE
@@ -398,6 +443,8 @@ def chat(request: ChatRequest):
             ),
 
             "conversation_context": conversation_context,
+
+            "conversation_id": conversation_id,
 
             "conversation_summary": result.get(
                 "conversation_summary"
@@ -573,17 +620,171 @@ def recommend(request: RecommendationRequest):
 
 
 # ============================================================
+
+# ============================================================
+# 8A. STREAMING CHAT ENDPOINT
+# ============================================================
+
+@app.post("/chat/stream")
+def chat_stream(request: ChatRequest):
+    """Stream general conversation while preserving normal routing."""
+
+    conversation_id = (
+        str(request.conversation_id)
+        if request.conversation_id
+        else None
+    )
+
+    stored_context = (
+        get_session(conversation_id)
+        if conversation_id
+        else None
+    )
+
+    initial_context = (
+        stored_context
+        if isinstance(stored_context, dict)
+        else request.conversation_context or {}
+    )
+
+    logger.info(
+        "CHAT_HISTORY_LOAD conversation_id=%s source=%s shown_ids=%s shown_titles=%s",
+        conversation_id,
+        "redis" if isinstance(stored_context, dict) else "request",
+        len(initial_context.get("shown_movie_ids", [])),
+        len(initial_context.get("shown_movie_titles", [])),
+    )
+
+    event_queue = queue.Queue()
+    finished = object()
+
+    def process_request():
+        try:
+            def send_chunk(chunk):
+                event_queue.put(("chunk", {"text": chunk}))
+
+            result = process_chat_message(
+                user_message=request.message.strip(),
+                conversation_context=initial_context,
+                selected_filters=request.selected_filters or {},
+                limit=request.limit,
+                on_stream_chunk=send_chunk,
+            )
+
+            if not isinstance(result, dict):
+                raise RuntimeError("Invalid chatbot response.")
+
+            context = result.get(
+                "conversation_context",
+                initial_context,
+            )
+
+            if conversation_id:
+                save_session(conversation_id, context)
+
+            parsed_query = result.get("parsed_query", {})
+            if not isinstance(parsed_query, dict):
+                parsed_query = {}
+
+            recommendations = result.get("recommendations", [])
+            if not isinstance(recommendations, list):
+                recommendations = []
+
+            recommendation_result = result.get(
+                "recommendation_result"
+            )
+
+            response_text = result.get(
+                "response",
+                "I'm sorry, I couldn't process your request.",
+            )
+
+            payload = {
+                "success": result.get("success", True),
+                "message": response_text,
+                "response": response_text,
+                "parsed_query": parsed_query,
+                "filters_applied": (
+                    recommendation_result.get("filters_applied", {})
+                    if isinstance(recommendation_result, dict)
+                    else {}
+                ),
+                "recommendations": serialize_recommendations(
+                    recommendations
+                ),
+                "total_recommendations": len(recommendations),
+                "emotion_analysis": get_emotion_analysis(parsed_query),
+                "conversation_context": context,
+                "conversation_id": conversation_id,
+                "conversation_summary": result.get(
+                    "conversation_summary"
+                ),
+            }
+
+            event_queue.put(("complete", payload))
+
+        except Exception as error:
+            logger.exception("Streaming chat request failed.")
+            event_queue.put((
+                "error",
+                {"detail": str(error)},
+            ))
+
+        finally:
+            event_queue.put(finished)
+
+    def stream_events():
+        worker = threading.Thread(
+            target=process_request,
+            daemon=True,
+        )
+        worker.start()
+
+        while True:
+            item = event_queue.get()
+
+            if item is finished:
+                break
+
+            event_name, payload = item
+
+            yield (
+                f"event: {event_name}\n"
+                f"data: {json.dumps(payload, default=str)}\n\n"
+            )
+
+    return StreamingResponse(
+        stream_events(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
+
+
 # 9. RESET CONVERSATION
 # ============================================================
 
 @app.post("/reset-chat")
-def reset_chat():
-    """Reset the current conversation."""
+def reset_chat(request: ResetChatRequest):
+    """Reset one conversation and remove its Redis memory."""
+
+    conversation_id = (
+        str(request.conversation_id)
+        if request.conversation_id
+        else None
+    )
+
+    if conversation_id:
+        delete_session(conversation_id)
 
     return {
         "success": True,
         "message": "Conversation reset successfully.",
         "conversation_context": reset_chat_context(),
+        "conversation_id": conversation_id,
     }
 
 

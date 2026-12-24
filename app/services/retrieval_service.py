@@ -930,6 +930,7 @@ def retrieve_movies_for_query(
                 limit=candidate_limit,
                 semantic_results=combined_movies,
                 exclude_ids=hybrid_exclude_ids,
+                return_all_candidates=True,
             )
 
             if hybrid_results:

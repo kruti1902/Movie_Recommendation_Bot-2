@@ -8,6 +8,8 @@ The initialized recommender is reused across chat requests.
 import logging
 from threading import Lock
 
+from sqlalchemy.orm import defer
+
 from app.db import SessionLocal
 from app.models import Movie
 from app.ml.hybrid_recommender import HybridMovieRecommender
@@ -41,7 +43,7 @@ def initialize_hybrid_index(force=False):
         try:
             logger.info("Loading movies for hybrid index initialization.")
 
-            movies = db.query(Movie).all()
+            movies = db.query(Movie).options(defer(Movie.embedding)).all()
 
             if not movies:
                 raise RuntimeError(

@@ -6,6 +6,7 @@ from app.services.retrieval_service import (
     normalize_language,
     normalize_movie_title,
     get_movie_value,
+    exclude_shown_movies,
     get_movie_identity,
     deduplicate_movies,
     get_candidate_limit,
@@ -384,6 +385,7 @@ class FakeHybridEngine:
         limit,
         semantic_results,
         exclude_ids=None,
+        return_all_candidates=False,
     ):
         self.received_query = query
 
@@ -869,3 +871,46 @@ def test_metadata_retrieval_continues_after_filtered_batch(monkeypatch):
     assert offsets == [0, 100]
     assert fake_db.closed is True
 
+
+
+def test_exclude_shown_movies_by_id():
+    movies = [
+        {"id": 1, "title": "Movie A"},
+        {"id": 2, "title": "Movie B"},
+    ]
+
+    result = exclude_shown_movies(
+        movies,
+        exclude_movie_ids=[1],
+    )
+
+    assert [m["title"] for m in result] == ["Movie B"]
+
+
+def test_exclude_shown_movies_by_normalized_title():
+    movies = [
+        {"id": 1, "title": "KAL HO NAA HO!"},
+        {"id": 2, "title": "Movie B"},
+    ]
+
+    result = exclude_shown_movies(
+        movies,
+        exclude_movie_titles=["Kal Ho Naa Ho"],
+    )
+
+    assert [m["title"] for m in result] == ["Movie B"]
+
+
+def test_exclude_shown_movies_with_different_ids_same_title():
+    movies = [
+        {"id": 101, "title": "Sanam Teri Kasam"},
+        {"id": 202, "title": "Another Movie"},
+    ]
+
+    result = exclude_shown_movies(
+        movies,
+        exclude_movie_ids=[999],
+        exclude_movie_titles=["Sanam Teri Kasam"],
+    )
+
+    assert [m["title"] for m in result] == ["Another Movie"]

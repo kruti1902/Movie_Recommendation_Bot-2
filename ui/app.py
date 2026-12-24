@@ -7,6 +7,7 @@ movie recommendation chatbot.
 """
 
 import sys
+from uuid import uuid4
 from pathlib import Path
 
 # --------------------------------------------------
@@ -26,7 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
 import streamlit as st
 
 from ui.utils.api_client import (
-    send_chat_message,
+    send_chat_message_stream,
     reset_conversation,
 )
 
@@ -55,6 +56,9 @@ if "messages" not in st.session_state:
 
 if "conversation_context" not in st.session_state:
     st.session_state.conversation_context = {}
+
+if "conversation_id" not in st.session_state:
+    st.session_state.conversation_id = str(uuid4())
 
 if "recommendations" not in st.session_state:
     st.session_state.recommendations = []
@@ -206,45 +210,71 @@ st.markdown(
     }
 
     .ff-sidebar-heading {
-        font-size: 13px;
-        color: #d9f6f2;
+        font-size: 12px;
+        color: #a9eee5;
         font-weight: 800;
-        letter-spacing: 1px;
-        margin: 12px 0;
+        letter-spacing: 1.2px;
+        margin: 17px 0 11px 0;
     }
 
     /* SIDEBAR GLASS CARD */
 
     .ff-how-card {
-        background: rgba(255, 255, 255, 0.045);
-        border: 1px solid var(--border);
-        border-radius: 15px;
-        padding: 15px;
-        margin: 10px 0 15px 0;
+        background: linear-gradient(
+            145deg,
+            rgba(85, 224, 208, 0.075),
+            rgba(255, 255, 255, 0.025)
+        );
+        border: 1px solid rgba(130, 210, 210, 0.17);
+        border-radius: 16px;
+        padding: 12px 14px;
+        margin: 9px 0 17px 0;
         box-shadow: 0 8px 25px var(--shadow);
     }
 
     .ff-how-step {
         display: flex;
-        gap: 10px;
-        align-items: flex-start;
-        color: #d2e0e8;
+        gap: 12px;
+        align-items: center;
+        color: #dce9ed;
         font-size: 12px;
-        line-height: 1.6;
-        margin: 10px 0;
+        line-height: 1.65;
+        margin: 12px 0;
     }
 
     .ff-step-number {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 23px;
-        height: 23px;
-        border-radius: 8px;
-        background: rgba(85, 224, 208, 0.14);
-        color: #73eadb;
+        flex: 0 0 25px;
+        width: 25px;
+        height: 25px;
+        border-radius: 9px;
+        background: rgba(85, 224, 208, 0.15);
+        border: 1px solid rgba(85, 224, 208, 0.22);
+        color: #82eee1;
         font-size: 11px;
         font-weight: 800;
+    }
+
+    /* SIDEBAR FILTER LABELS AND CONTROLS */
+
+    [data-testid="stSidebar"] [data-testid="stSelectbox"],
+    [data-testid="stSidebar"] [data-testid="stMultiSelect"],
+    [data-testid="stSidebar"] [data-testid="stSlider"],
+    [data-testid="stSidebar"] [data-testid="stNumberInput"] {
+        margin-bottom: 12px;
+    }
+
+    [data-testid="stSidebar"] [data-baseweb="select"] > div {
+        border-radius: 11px;
+        border-color: rgba(130, 210, 210, 0.24);
+        background: #172635;
+        min-height: 42px;
+    }
+
+    [data-testid="stSidebar"] [data-baseweb="select"] input {
+        color: #f1f7fa !important;
     }
 
     /* HERO */
@@ -328,18 +358,30 @@ st.markdown(
     }
 
     .ff-hero-subtitle {
-        max-width: 680px;
-        color: #d4e1e9;
+        max-width: 650px;
+        color: #dce8ed;
         font-size: 14px;
-        line-height: 1.8;
+        line-height: 1.85;
         margin: 0;
     }
 
     .ff-hero-note {
-        margin-top: 21px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 22px;
         color: #a8e9e0;
-        font-size: 12px;
-        font-weight: 600;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+    }
+
+    .ff-hero-note span {
+        display: inline-block;
+        padding: 7px 11px;
+        border: 1px solid rgba(124, 235, 220, 0.18);
+        border-radius: 999px;
+        background: rgba(85, 224, 208, 0.07);
     }
 
     /* SECTION HEADINGS */
@@ -361,23 +403,26 @@ st.markdown(
     /* WELCOME CARD */
 
     .ff-welcome {
-        border: 1px solid rgba(85, 224, 208, 0.20);
-        border-radius: 17px;
-        padding: 18px 20px;
-
+        position: relative;
+        border: 1px solid rgba(85, 224, 208, 0.23);
+        border-radius: 18px;
+        padding: 21px 23px;
         background: linear-gradient(
-            110deg,
-            rgba(34, 119, 118, 0.19),
-            rgba(43, 103, 148, 0.13)
+            115deg,
+            rgba(34, 119, 118, 0.20),
+            rgba(43, 103, 148, 0.15)
         );
-
         color: #e4f5f4;
-        font-size: 14px;
-        line-height: 1.8;
+        font-size: 13px;
+        line-height: 1.85;
         margin: 12px 0 22px 0;
-
-        box-shadow: 0 8px 25px rgba(0, 0, 0, 0.13);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.15);
         backdrop-filter: blur(15px);
+    }
+
+    .ff-welcome strong {
+        color: #8ef1e3;
+        font-size: 15px;
     }
 
     /* CHAT MESSAGE BUBBLES */
@@ -792,7 +837,9 @@ with st.sidebar:
     ):
 
         try:
-            reset_conversation()
+            reset_conversation(
+                st.session_state.conversation_id
+            )
         except Exception:
             st.warning(
                 "Could not reset the backend conversation. "
@@ -802,6 +849,7 @@ with st.sidebar:
         st.session_state.messages = []
         st.session_state.conversation_context = {}
         st.session_state.recommendations = []
+        st.session_state.conversation_id = str(uuid4())
 
         if "selected_prompt" in st.session_state:
             del st.session_state.selected_prompt
@@ -975,108 +1023,117 @@ if user_input:
 
         with st.chat_message("assistant"):
 
-            with st.spinner(
-                "Understanding your message and finding the right movies..."
+            stream_placeholder = st.empty()
+            streamed_parts = []
+
+            stream_placeholder.markdown(
+                "Understanding your message..."
+            )
+
+            def display_stream_chunk(chunk):
+                streamed_parts.append(chunk)
+                stream_placeholder.markdown(
+                    "".join(streamed_parts)
+                )
+
+            try:
+
+                result = send_chat_message_stream(
+                    message=user_input,
+                    conversation_context=(
+                        st.session_state.conversation_context
+                    ),
+                    limit=10,
+                    selected_filters=selected_filters,
+                    conversation_id=st.session_state.conversation_id,
+                    on_chunk=display_stream_chunk,
+                )
+
+            except Exception as error:
+                import logging
+
+                logging.exception("FeelFlix frontend chat request failed")
+
+                st.error(f"Chat request failed: {type(error).__name__}: {error}")
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": "The request failed. Please try again.",
+                })
+
+                result = None
+
+                # --------------------------------------------------
+            # SUCCESS RESPONSE
+            # --------------------------------------------------
+
+            if (
+                result
+                and isinstance(result, dict)
+                and result.get("success")
             ):
 
-                try:
+                assistant_message = result.get(
+                    "message",
+                    "Here are your movie recommendations.",
+                )
 
-                    result = send_chat_message(
-                        message=user_input,
-                        conversation_context=(
-                            st.session_state.conversation_context
-                        ),
-                        limit=10,
-                        selected_filters=selected_filters,
-                    )
+                recommendations = result.get(
+                    "recommendations",
+                    [],
+                )
 
-                except Exception:
+                stream_placeholder.markdown(assistant_message)
 
-                    st.error(
-                        "I'm having trouble connecting right now. "
-                        "Please check the backend server and try again."
-                    )
+                # Display movie recommendations
 
-                    st.session_state.messages.append({
-                        "role": "assistant",
-                        "content": (
-                            "I'm having trouble connecting right now. "
-                            "Please try again in a moment."
-                        ),
-                    })
+                if recommendations:
 
-                    result = None
-
-                # --------------------------------------------------
-                # SUCCESS RESPONSE
-                # --------------------------------------------------
-
-                if (
-                    result
-                    and isinstance(result, dict)
-                    and result.get("success")
-                ):
-
-                    assistant_message = result.get(
-                        "message",
-                        "Here are your movie recommendations.",
-                    )
-
-                    recommendations = result.get(
-                        "recommendations",
-                        [],
-                    )
-
-                    st.markdown(assistant_message)
-
-                    # Display movie recommendations
-
-                    if recommendations:
-
-                        display_movie_cards(
-                            recommendations
-                        )
-
-                    # Update conversation context
-
-                    st.session_state.conversation_context = (
-                        result.get(
-                            "conversation_context",
-                            st.session_state.conversation_context,
-                        )
-                    )
-
-                    # Update recommendation state
-
-                    st.session_state.recommendations = (
+                    display_movie_cards(
                         recommendations
                     )
 
-                    # Save assistant message
+                # Update conversation context
 
-                    st.session_state.messages.append({
-                        "role": "assistant",
-                        "content": assistant_message,
-                        "recommendations": recommendations,
-                    })
-
-                # --------------------------------------------------
-                # BACKEND ERROR RESPONSE
-                # --------------------------------------------------
-
-                elif result:
-
-                    error_message = result.get(
-                        "message",
-                        "Something went wrong. Please try again.",
+                st.session_state.conversation_context = (
+                    result.get(
+                        "conversation_context",
+                        st.session_state.conversation_context,
                     )
+                )
 
-                    st.error(error_message)
+                # Update recommendation state
 
-                    st.session_state.messages.append({
-                        "role": "assistant",
-                        "content": error_message,
-                    })
+                st.session_state.recommendations = (
+                    recommendations
+                )
+
+                # Save assistant message
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": assistant_message,
+                    "recommendations": recommendations,
+                })
+
+            # --------------------------------------------------
+            # BACKEND ERROR RESPONSE
+            # --------------------------------------------------
+
+            else:
+
+                error_message = (
+                    result.get("message", "Something went wrong. Please try again.")
+                    if isinstance(result, dict)
+                    else "The server did not return a valid response. Please try again."
+                )
+
+                stream_placeholder.error(error_message)
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": error_message,
+                })
 
 
 # --------------------------------------------------

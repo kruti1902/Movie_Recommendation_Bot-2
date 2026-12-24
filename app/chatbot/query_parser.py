@@ -66,6 +66,7 @@ def get_default_query() -> Dict[str, Any]:
         "is_happy_ending": None,
         "avoid": [],
         "movie_title_query": None,
+        "movie_titles": [],
         "needs_clarification": False,
         "clarification_question": None,
         "emotion_mapping": {},
@@ -1172,8 +1173,9 @@ def extract_structured_constraints(
 
     # ENDING
     ending_match = re.search(
-        r"\b(happy|positive|feel[- ]good|sad|tragic|unhappy|"
-        r"bittersweet|hopeful|open|good)\s+endings?\b",
+        r"\b(happy|positive|feel[- ]good|comforting|reassuring|"
+        r"sad|tragic|unhappy|bittersweet|hopeful|open|good)"
+        r"\s+endings?\b",
         message,
     )
 
@@ -1192,6 +1194,8 @@ def extract_structured_constraints(
                 "positive": "happy",
                 "good": "happy",
                 "feel-good": "happy",
+                "comforting": "happy",
+                "reassuring": "happy",
                 "unhappy": "sad",
             }
             preference = aliases.get(ending_word, ending_word)
@@ -1935,6 +1939,7 @@ def parse_user_query(
         "avoid": clean_list(extracted_data.get("avoid")),
 
         "movie_title_query": extracted_data.get("movie_title_query"),
+        "movie_titles": clean_list(extracted_data.get("movie_titles"))[:5],
 
         "needs_clarification": (
             False

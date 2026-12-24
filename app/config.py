@@ -28,8 +28,12 @@ class Settings(BaseSettings):
     # TMDB API
     TMDB_API_KEY: str = ""
 
+    # Streaming availability region (ISO 3166-1 alpha-2)
+    WATCH_PROVIDER_REGION: str = "IN"
+
     # PostgreSQL
     DATABASE_URL: str
+    REDIS_URL: str = "redis://localhost:6379/0"
 
     # Sentence Transformer
     EMBEDDING_MODEL: str = (

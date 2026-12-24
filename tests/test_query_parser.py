@@ -256,3 +256,12 @@ def test_content_rating_extraction(local_extraction, query, expected):
 def test_streaming_provider_extraction(local_extraction, query, expected):
     result = query_parser.parse_user_query(query)
     assert expected in result["streaming_providers"]
+
+
+def test_comforting_ending_preference_is_preserved(local_extraction):
+    result = query_parser.parse_user_query(
+        "I feel sad. Recommend a Hindi movie with a comforting ending"
+    )
+
+    assert result["ending_preference"] == "happy"
+    assert result["is_happy_ending"] is True

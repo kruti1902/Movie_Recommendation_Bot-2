@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from app.services.ranking_service import (
     calculate_movie_score,
+    diversify_ranked_movies,
     rank_movies,
 )
 
@@ -549,3 +550,131 @@ def test_mood_change_returns_empty_when_no_movies_match():
     )
 
     assert ranked == []
+
+
+def test_comedy_focused_movie_scores_higher_than_mixed_genres():
+    query = {"genres": ["Comedy"]}
+
+    focused = make_movie(
+        "Comedy Focus",
+        genres=["Comedy"],
+    )
+
+    mixed = make_movie(
+        "Comedy Romance Drama",
+        genres=["Comedy", "Romance", "Drama"],
+    )
+
+    focused_score = calculate_movie_score(
+        focused, query
+    )["component_scores"]["genre"]
+
+    mixed_score = calculate_movie_score(
+        mixed, query
+    )["component_scores"]["genre"]
+
+    assert focused_score > mixed_score
+
+
+def test_genre_score_supports_tmdb_genre_dictionary():
+    movie = make_movie(
+        "Comedy Film",
+        genres={"id": 35, "name": "Comedy"},
+    )
+
+    result = calculate_movie_score(
+        movie, {"genres": ["Comedy"]}
+    )
+
+    assert result["component_scores"]["genre"] == 1.0
+
+
+def test_genre_score_supports_list_of_tmdb_genre_dictionaries():
+    movie = make_movie(
+        "Comedy Romance",
+        genres=[
+            {"id": 35, "name": "Comedy"},
+            {"id": 10749, "name": "Romance"},
+        ],
+    )
+
+    result = calculate_movie_score(
+        movie, {"genres": ["Comedy"]}
+    )
+
+    assert result["component_scores"]["genre"] == 0.7 + 0.3 / 2
+
+
+def test_missing_genres_keep_neutral_genre_score():
+    movie = make_movie("Unknown Genre Film")
+
+    result = calculate_movie_score(
+        movie, {"genres": ["Comedy"]}
+    )
+
+    assert result["component_scores"]["genre"] == 0.5
+
+
+def test_diversity_does_not_override_meaningful_relevance_difference():
+    movies = [
+        {
+            "movie": SimpleNamespace(
+                overview="A story about friendship and family",
+            ),
+            "score": 0.90,
+        },
+        {
+            "movie": SimpleNamespace(
+                overview="A story about friendship and family",
+            ),
+            "score": 0.80,
+        },
+        {
+            "movie": SimpleNamespace(
+                overview="A completely different space adventure",
+            ),
+            "score": 0.70,
+        },
+    ]
+
+    ranked = diversify_ranked_movies(
+        movies,
+        top_k=3,
+    )
+
+    assert [item["score"] for item in ranked] == [
+        0.90, 0.80, 0.70
+    ]
+
+
+def test_diversity_can_reorder_movies_with_close_relevance_scores():
+    movies = [
+        {
+            "movie": SimpleNamespace(
+                overview="A story about friendship and family",
+            ),
+            "score": 0.90,
+        },
+        {
+            "movie": SimpleNamespace(
+                overview="A story about friendship and family",
+            ),
+            "score": 0.84,
+        },
+        {
+            "movie": SimpleNamespace(
+                overview="A completely different space adventure",
+            ),
+            "score": 0.83,
+        },
+    ]
+
+    ranked = diversify_ranked_movies(
+        movies,
+        top_k=3,
+    )
+
+    assert ranked[0]["score"] == 0.90
+    assert ranked[1]["score"] == 0.83
+    assert ranked[2]["score"] == 0.84
+

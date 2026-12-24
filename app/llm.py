@@ -308,6 +308,65 @@ def generate_response(prompt: str) -> str:
 
 
 # =====================================================
+# =====================================================
+# 8. STREAM AI RESPONSE
+# =====================================================
+
+def stream_response(prompt: str):
+    """Stream actual Gemini-generated text chunks."""
+
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("Prompt cannot be empty.")
+
+    try:
+        logger.info("Starting Gemini streaming request...")
+
+        stream = client.models.generate_content_stream(
+            model=settings.GEMINI_MODEL,
+            contents=prompt,
+        )
+
+        received_text = False
+
+        for chunk in stream:
+            chunk_text = getattr(chunk, "text", None)
+
+            if isinstance(chunk_text, str) and chunk_text:
+                received_text = True
+                yield chunk_text
+
+        if not received_text:
+            raise RuntimeError(
+                "Gemini returned an empty streaming response."
+            )
+
+        logger.info("Gemini streaming completed.")
+
+    except Exception as error:
+        logger.exception("Gemini streaming failed.")
+
+        error_type = classify_gemini_error(error)
+
+        if error_type == "quota":
+            raise RuntimeError(
+                "GEMINI_QUOTA_EXHAUSTED: Gemini API quota reached."
+            ) from error
+
+        if error_type == "timeout":
+            raise RuntimeError(
+                "GEMINI_TIMEOUT: Gemini request timed out."
+            ) from error
+
+        if error_type == "server_error":
+            raise RuntimeError(
+                "GEMINI_SERVER_ERROR: Gemini is temporarily unavailable."
+            ) from error
+
+        raise RuntimeError(
+            f"Gemini streaming failed: {error}"
+        ) from error
+
+
 # 8. GENERATE STRUCTURED JSON RESPONSE
 # =====================================================
 

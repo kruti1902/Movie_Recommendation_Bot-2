@@ -336,3 +336,57 @@ def test_explicit_runtime_limit_overrides_duration_preference(movies):
     )
 
     assert get_titles(result) == ["Aashiqui 2"]
+
+
+def test_avoid_text_matching_uses_word_boundaries():
+    movies = [
+        {"id": 1, "title": "Warm Family",
+         "overview": "A warm family comedy about friendship."},
+        {"id": 2, "title": "War Story",
+         "overview": "A story about war and its consequences."},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["war"]})
+
+    assert get_titles(result) == ["Warm Family"]
+
+
+def test_avoid_text_matching_still_matches_complete_phrases():
+    movies = [
+        {"id": 1, "title": "Quiet Journey",
+         "overview": "A family discovers a new beginning."},
+        {"id": 2, "title": "War Story",
+         "overview": "A story about the horrors of war."},
+    ]
+
+    result = apply_movie_filters(movies, {"avoid": ["horrors of war"]})
+
+    assert get_titles(result) == ["Quiet Journey"]
+
+
+
+def test_positive_ending_filter_excludes_bittersweet_and_unknown(movies):
+    movies.extend([
+        {
+            "id": 4,
+            "title": "Hopeful Film",
+            "ending_type": "hopeful",
+            "is_happy_ending": True,
+        },
+        {
+            "id": 5,
+            "title": "Unknown Ending Film",
+            "ending_type": None,
+            "is_happy_ending": None,
+        },
+    ])
+
+    result = apply_movie_filters(
+        movies,
+        {"ending_preference": "happy"},
+    )
+
+    assert get_titles(result) == [
+        "Zindagi Na Milegi Dobara",
+        "Hopeful Film",
+    ]

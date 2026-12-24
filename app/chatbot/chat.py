@@ -15,12 +15,15 @@ Connects:
 import logging
 import re
 import time
+from datetime import datetime, timezone
 from functools import wraps
 
 from app.chatbot.query_parser import (
     parse_user_query,
     detect_language,
 )
+
+from app.chatbot.orchestrator import resolve_route
 
 from app.chatbot.conversation_context import (
     create_conversation_context,
@@ -32,11 +35,16 @@ from app.chatbot.conversation_context import (
     select_recommended_movie,
 )
 
-from app.llm import generate_response
+from app.llm import generate_response, stream_response
 from app.db import SessionLocal
+from app.models import Movie
+from app.ml.index_manager import get_hybrid_recommender
+from app.services.retrieval_service import retrieve_similar_movies
+from app.config import settings
 
 from app.services.recommendation_service import (
     get_recommendations,
+    prepare_ranked_recommendations,
 )
 
 from app.services.response_service import (
@@ -48,6 +56,7 @@ from app.services import tmdb_service
 from app.services.movie_query_service import (
     get_database_statistics,
     get_movie_details,
+    compare_movies,
     search_movies,
 )
 
@@ -174,6 +183,113 @@ MOVIE_DETAILS_PATTERNS = (
 )
 
 
+
+def _is_watch_provider_request(user_message):
+    """Detect questions about where a movie can be streamed or watched."""
+
+    if not isinstance(user_message, str):
+        return False
+
+    patterns = (
+        r"\bwhere\s+can\s+i\s+watch\b",
+        r"\bwhere\s+to\s+watch\b",
+        r"\bwhere\s+is\s+it\s+streaming\b",
+        r"\bwhich\s+(?:ott|streaming)\s+platform\b",
+        r"\b(?:available|streaming)\s+on\s+(?:netflix|prime|amazon|hotstar|disney|jio|zee5)\b",
+        r"\b(?:ott|streaming)\s+availability\b",
+        r"\bwhich\s+platform\s+(?:has|streams|offers)\b",
+    )
+
+    return any(
+        re.search(pattern, user_message, flags=re.IGNORECASE)
+        for pattern in patterns
+    )
+
+
+
+def _is_trailer_request(user_message):
+    """Detect requests for movie trailers or teasers."""
+
+    if not isinstance(user_message, str):
+        return False
+
+    patterns = (
+        r"\btrailer\b",
+        r"\bteaser\b",
+        r"\bofficial\s+video\b",
+        r"\bmovie\s+video\b",
+    )
+
+    return any(
+        re.search(pattern, user_message, flags=re.IGNORECASE)
+        for pattern in patterns
+    )
+
+
+def _is_movie_comparison_request(user_message):
+    """Detect explicit requests to compare multiple movies."""
+
+    if not isinstance(user_message, str):
+        return False
+
+    patterns = (
+        r"\bcompare\b",
+        r"\bcomparison\b",
+        r"\bdifference between\b",
+        r"\bwhich is better\b",
+        r"\bversus\b",
+        r"\bvs\.?\b",
+    )
+
+    return any(
+        re.search(pattern, user_message, flags=re.IGNORECASE)
+        for pattern in patterns
+    )
+
+
+
+def _is_similar_movies_request(user_message):
+    """Detect requests for movies similar to a referenced movie."""
+    if not isinstance(user_message, str):
+        return False
+
+    patterns = (
+        r"\bsimilar\s+(?:movies|films)\b",
+        r"\b(?:movies|films)\s+similar\s+to\b",
+        r"\bsomething\s+similar\b",
+        r"\bmore\s+(?:movies|films)\s+like\b",
+        r"\bmovies?\s+like\b",
+        r"\bfilms?\s+like\b",
+        r"\brecommend\s+.*\bsimilar\b",
+    )
+
+    return any(
+        re.search(pattern, user_message, flags=re.IGNORECASE)
+        for pattern in patterns
+    )
+
+
+def _extract_similar_movie_title(user_message):
+    """Extract an explicitly named movie from a similarity request."""
+    if not isinstance(user_message, str):
+        return None
+
+    patterns = (
+        r"^(?:show me|find|recommend|suggest|get)\s+(?:some\s+)?(?:movies|films)\s+(?:similar to|like)\s+(.+?)[?.]*$",
+        r"^(?:some\s+)?(?:movies|films)\s+(?:similar to|like)\s+(.+?)[?.]*$",
+        r"^(?:show me|find|recommend|suggest|get)\s+(?:some\s+)?similar\s+(?:movies|films)\s+(?:to|like)\s+(.+?)[?.]*$",
+        r"^(?:similar\s+(?:movies|films))\s+(?:to|like)\s+(.+?)[?.]*$",
+    )
+
+    for pattern in patterns:
+        match = re.match(pattern, user_message.strip(), flags=re.IGNORECASE)
+        if match:
+            title = match.group(1).strip().strip(chr(34) + chr(39) + "?.")
+            if title.lower() not in {"it", "this", "that", "these", "those", "them"}:
+                return title or None
+
+    return None
+
 def _extract_movie_title(user_message):
     """Extract a movie title from common movie-information questions."""
 
@@ -246,7 +362,21 @@ def _resolve_movie_reference(user_message, conversation_context):
         r"\b(the selected movie|the selected film)\b",
     )
 
-    if any(re.search(pattern, message) for pattern in reference_patterns):
+    contextual_detail_patterns = (
+        r"^who\s+(?:directed|is the director of|is the director)\b",
+        r"^who\s+are\s+the\s+(?:main\s+)?actors\b",
+        r"^who\s+is\s+in\b",
+        r"^(?:what is|what's)\s+the\s+(?:director|cast|story|runtime|rating|genre|release year|language)\b",
+        r"^(?:tell me about|explain)\s+the\s+(?:story|ending|cast)\b",
+    )
+
+    if (
+        any(re.search(pattern, message) for pattern in reference_patterns)
+        or any(
+            re.search(pattern, message)
+            for pattern in contextual_detail_patterns
+        )
+    ):
         return selected.get("title")
 
     return None
@@ -322,6 +452,83 @@ def _search_movie_database(search_text):
     finally:
         db.close()
 
+
+def _compare_movies_in_database(titles):
+    """Retrieve movie comparison records from PostgreSQL."""
+
+    db = SessionLocal()
+
+    try:
+        return compare_movies(
+            db=db,
+            titles=titles,
+        )
+
+    finally:
+        db.close()
+
+
+def _format_movie_comparison_results(result):
+    """Format comparisons using verified database records only."""
+
+    if not isinstance(result, dict) or not result.get("success"):
+        return "I couldn't complete the movie comparison right now."
+
+    entries = result.get("movies", [])
+
+    if not entries:
+        return "I couldn't find movie records to compare."
+
+    response = ["Here's a comparison based on the FeelFlix database:"]
+
+    fields = [
+        ("Year", "release_year"),
+        ("Rating", "rating"),
+        ("Runtime (minutes)", "runtime"),
+        ("Language", "language"),
+        ("Genres", "genres"),
+        ("Content rating", "content_rating"),
+        ("Ending type", "ending_type"),
+        ("Emotional tone", "emotional_tone"),
+        ("Themes", "themes"),
+        ("Storyline", "storyline"),
+        ("Where to watch", "streaming_providers"),
+    ]
+
+    for entry in entries:
+        requested_title = entry.get("requested_title", "Unknown title")
+        movie = entry.get("movie")
+
+        response.append(f"\n**{requested_title}**")
+
+        if not entry.get("found") or not isinstance(movie, dict):
+            if isinstance(movie, dict) and movie.get("multiple_matches"):
+                response.append(
+                    "I found multiple matching records. "
+                    "Please clarify which movie you mean."
+                )
+            else:
+                response.append(
+                    "No unique matching movie was found in the database."
+                )
+            continue
+
+        for label, field in fields:
+            value = movie.get(field)
+
+            if value is None or value == "" or value == []:
+                continue
+
+            if isinstance(value, list):
+                value = ", ".join(str(item) for item in value)
+
+            response.append(f"- {label}: {value}")
+
+    response.append(
+        "\nThis comparison uses available FeelFlix database information."
+    )
+
+    return "\n".join(response)
 
 def _format_movie_search_results(movies, search_text):
     """Format database movie search results."""
@@ -403,6 +610,155 @@ def _get_movie_details(title):
 
 
 
+
+
+def _get_similar_movie_recommendations(movie_record, conversation_context, limit=10):
+    """Find similar database movies using pgvector and hybrid ranking."""
+    if not isinstance(movie_record, dict) or not movie_record.get("id"):
+        return "I couldn't identify the original movie in the database."
+
+    movie_id = movie_record["id"]
+    movie_title = movie_record.get("title") or "the selected movie"
+
+    db = SessionLocal()
+    try:
+        base_movie = db.query(Movie).filter(Movie.id == movie_id).first()
+
+        if base_movie is None or base_movie.embedding is None:
+            return f"I don't have a stored similarity embedding for **{movie_title}**."
+
+        query_embedding = list(base_movie.embedding)
+    finally:
+        db.close()
+
+    if len(query_embedding) != 384:
+        return f"I can't calculate similar movies for **{movie_title}** because its embedding is invalid."
+
+    excluded_ids = list(conversation_context.get("shown_movie_ids", []))
+    excluded_ids.append(movie_id)
+
+    excluded_titles = list(conversation_context.get("shown_movie_titles", []))
+    excluded_titles.append(movie_title)
+
+    candidate_limit = min(max(limit * 5, 30), 100)
+
+    similar_movies = retrieve_similar_movies(
+        query_embedding=query_embedding,
+        limit=candidate_limit,
+        exclude_movie_ids=excluded_ids,
+        exclude_movie_titles=excluded_titles,
+    )
+
+    if not similar_movies:
+        return f"I couldn't find any new movies similar to **{movie_title}** in the FeelFlix database."
+
+    # Build a title-independent query from the selected movie's content.
+    query_fields = (
+        "overview",
+        "storyline",
+        "tagline",
+        "genres",
+        "keywords",
+        "themes",
+        "emotional_tone",
+        "ending_type",
+    )
+
+    query_parts = [
+        str(movie_record.get(field)).strip()
+        for field in query_fields
+        if movie_record.get(field)
+    ]
+
+    hybrid_query = " ".join(query_parts)
+    hybrid_results = []
+
+    try:
+        hybrid_engine = get_hybrid_recommender()
+        hybrid_results = hybrid_engine.recommend(
+            query=hybrid_query,
+            limit=candidate_limit,
+            semantic_results=similar_movies,
+            exclude_ids=excluded_ids,
+            reference_movie_id=movie_id,
+        )
+    except Exception:
+        logger.exception(
+            "Hybrid ranking failed for similar movies. Using pgvector order."
+        )
+
+    # Keep only candidates retrieved using the selected movie's embedding.
+    candidate_ids = {
+        getattr(movie, "id", None)
+        for movie in similar_movies
+    }
+
+    hybrid_results = [
+        item for item in hybrid_results
+        if getattr(item.get("movie"), "id", None) in candidate_ids
+    ]
+
+    if hybrid_results:
+        ranked_movies = [
+            {
+                "movie": item["movie"],
+                "score": item.get("hybrid_score"),
+                "component_scores": {
+                    "tfidf": item.get("tfidf_score"),
+                    "knn": item.get("knn_score"),
+                    "semantic": item.get("semantic_score"),
+                },
+            }
+            for item in hybrid_results
+        ]
+    else:
+        ranked_movies = [
+            {"movie": movie, "score": None}
+            for movie in similar_movies
+        ]
+
+    recommendations = prepare_ranked_recommendations(
+        ranked_movies,
+        limit=limit,
+    )
+
+    if not recommendations:
+        return f"I couldn't find any new movies similar to **{movie_title}** in the FeelFlix database."
+
+    response = generate_recommendation_response(
+        user_query=f"Movies similar to {movie_title}",
+        parsed_query={},
+        recommendations=recommendations,
+    )
+
+    response = response.replace(
+        "Based on your preferences, here are some movies retrieved from the FeelFlix database:",
+        f"Here are movies similar to **{movie_title}**, retrieved from the FeelFlix database:",
+        1,
+    )
+
+    update_recommendation_history(
+        conversation_context,
+        movie_ids=[
+            movie.get("id")
+            for movie in recommendations
+            if movie.get("id") is not None
+        ],
+        movie_titles=[
+            movie.get("title")
+            for movie in recommendations
+            if movie.get("title")
+        ],
+        movies=recommendations,
+    )
+
+    conversation_context["selected_movie"] = {
+        "id": movie_id,
+        "title": movie_title,
+        "release_year": movie_record.get("release_year"),
+    }
+
+    return response
 
 def _has_movie_lookup_results(result):
     """Check whether the database returned usable movie information."""
@@ -576,6 +932,118 @@ def _get_single_movie_record(result):
     return None
 
 
+
+
+def _get_movie_watch_providers(movie):
+    """Return country-specific streaming availability from TMDB."""
+
+    if not isinstance(movie, dict):
+        return "I couldn't identify the movie record."
+
+    tmdb_id = movie.get("tmdb_id")
+
+    if not tmdb_id:
+        return (
+            "I don't have a TMDB movie ID for this title, "
+            "so I can't check its streaming availability."
+        )
+
+    region = getattr(settings, "WATCH_PROVIDER_REGION", "IN")
+
+    try:
+        result = tmdb_service.get_tmdb_watch_providers(
+            tmdb_id,
+            region=region,
+        )
+    except Exception:
+        logger.exception(
+            "Streaming provider lookup failed for %s",
+            movie.get("title"),
+        )
+        return "I couldn't check streaming availability right now."
+
+    title = movie.get("title") or movie.get("original_title") or "This movie"
+
+    if not isinstance(result, dict):
+        return (
+            f"TMDB returned no streaming-provider information for "
+            f"**{title}** in **{region}**. This doesn't confirm that "
+            "the movie is unavailable on every service."
+        )
+
+    categories = (
+        ("flatrate", "Subscription"),
+        ("rent", "Rent"),
+        ("buy", "Buy"),
+        ("free", "Free"),
+        ("ads", "Ad-supported"),
+    )
+
+    lines = [
+        f"### Where to watch {title}",
+        f"**Region:** {result.get('region', region)}",
+    ]
+
+    found_provider = False
+
+    providers = result.get("providers", {})
+
+    for key, label in categories:
+        entries = providers.get(key, [])
+        names = [
+            item.get("provider_name")
+            for item in entries
+            if isinstance(item, dict) and item.get("provider_name")
+        ]
+
+        if names:
+            found_provider = True
+            lines.append(f"- **{label}:** {', '.join(names)}")
+
+    if not found_provider:
+        lines.append(
+            "TMDB has no provider listings for this movie in this region."
+        )
+
+    checked_at = datetime.now(timezone.utc).isoformat()
+    lines.append(f"**Checked at (UTC):** {checked_at}")
+    lines.append(
+        "**Source:** TMDB's latest available provider data; "
+        "availability may change."
+    )
+
+    if result.get("link"):
+        lines.append(f"[View provider details on TMDB]({result['link']})")
+
+    return "\n".join(lines)
+
+
+def _get_movie_trailers(movie):
+    """Return verified TMDB trailer and teaser links."""
+    if not isinstance(movie, dict):
+        return "I couldn't identify the movie."
+
+    enriched = _enrich_movie_with_tmdb(movie)
+    title = enriched.get("title") or "This movie"
+    videos = enriched.get("videos", [])
+
+    if not isinstance(videos, list):
+        videos = []
+
+    links = []
+    for video in videos:
+        if not isinstance(video, dict):
+            continue
+        url = video.get("url")
+        video_type = video.get("type", "Trailer")
+        name = video.get("name") or video_type
+        if url and video_type in ("Trailer", "Teaser"):
+            links.append(f"- **{name}:** {url}")
+
+    if not links:
+        return f"I couldn't find an available trailer or teaser for **{title}**."
+
+    return f"### Trailers and teasers for {title}\n" + "\n".join(links)
 
 def _enrich_movie_with_tmdb(movie):
     """Add verified supplementary TMDB details to a database movie."""
@@ -945,29 +1413,85 @@ def _build_response_prompt(
         conversation_context
     )
 
-    return f"""
-You are FeelFlix, a friendly and intelligent movie assistant.
+    history = conversation_context.get(
+        "conversation_history",
+        [],
+    )
 
-You can help users with movie-related questions, including:
-- Movie recommendations
-- Movie information
-- Genres and languages
-- Movie comparisons
-- Movie stories and themes
-- General movie discussions
-- Questions about movies in the database
+    if not isinstance(history, list):
+        history = []
+
+    recent_history = history[-11:]
+
+    # The current message is already included separately below.
+    if (
+        recent_history
+        and isinstance(recent_history[-1], dict)
+        and recent_history[-1].get("role") == "user"
+        and recent_history[-1].get("message") == user_message
+    ):
+        recent_history = recent_history[:-1]
+
+    recent_history = recent_history[-10:]
+
+    conversation_messages = "\n".join(
+        f"{message.get('role', 'unknown')}: "
+        f"{message.get('message', '')}"
+        for message in recent_history
+        if isinstance(message, dict)
+    )
+
+    return f"""
+You are FeelFlix, a friendly, intelligent and emotionally aware AI
+conversation companion with specialized movie recommendation capabilities.
+
+YOUR TWO MAIN CAPABILITIES:
+
+1. NATURAL CONVERSATION
+
+You can have genuine conversations beyond movies.
+
+You can:
+- Respond naturally to greetings, thanks and casual messages.
+- Discuss everyday topics and answer general questions.
+- Tell jokes, share light-hearted conversation and play word games.
+- Offer encouragement and motivation when requested.
+- Listen empathetically when users share feelings or experiences.
+- Discuss ideas, hobbies, interests and everyday situations.
+- Ask relevant follow-up questions and maintain conversational flow.
+
+Do not redirect every conversation toward movies.
+If someone wants to talk, talk naturally with them.
+
+2. MOVIE INTELLIGENCE
+
+You can help with:
+- Movie recommendations and discovery.
+- Movie information, stories and themes.
+- Genres, languages and movie comparisons.
+- Understanding emotional movie preferences.
+- Discussing movies and previous recommendations.
 
 IMPORTANT RULES:
 
-1. Understand what the user is actually asking.
-2. Keep current emotions and desired experiences separate.
-3. Respect the user's preferences.
-4. Ask for clarification only when genuinely necessary.
-5. Never invent movie information or recommendations.
-6. Actual recommendations must come from the movie database.
-7. Be warm, natural and conversational.
-8. Do not claim that a movie will definitely change someone's mood.
-9. If database information is unavailable, clearly say so.
+1. Understand the actual intention behind each message.
+2. Use the recent conversation and remembered context to understand follow-ups.
+3. Keep current emotions separate from desired movie experiences.
+4. Be warm, natural, respectful and concise.
+5. Avoid robotic, repetitive or unnecessarily formal responses.
+6. Do not ask unnecessary clarification questions.
+7. Never invent database-backed movie recommendations or claim that
+   a movie exists in the user's database without evidence.
+8. Actual movie recommendations must come from the existing database
+   and recommendation pipeline.
+9. Never pretend to have searched the database or performed an action
+   that was not actually performed.
+10. When answering general questions, be helpful and honest.
+11. When users share emotional difficulties, respond with empathy
+    without judging or making unrealistic promises.
+12. Never claim that a movie will definitely change someone's mood.
+13. If reliable movie information is unavailable, say so honestly.
+14. Stay consistent with FeelFlix's friendly conversational personality.
 
 CURRENT USER MESSAGE:
 {user_message}
@@ -977,6 +1501,9 @@ EXTRACTED USER INFORMATION:
 
 REMEMBERED CONVERSATION:
 {summary}
+
+RECENT CONVERSATION:
+{conversation_messages}
 
 Write a helpful and natural response.
 """
@@ -1138,6 +1665,13 @@ def _process_recommendation_request(
         "shown_movie_titles", []
     )
 
+    logger.info(
+        "CHAT_HISTORY_EXCLUSION shown_ids=%s shown_titles=%s recent_titles=%s",
+        len(excluded_ids),
+        len(excluded_titles),
+        excluded_titles[-10:],
+    )
+
     recommendation_result = get_recommendations(
         user_query=user_message,
         parsed_query=parsed_query,
@@ -1228,12 +1762,88 @@ def _process_recommendation_request(
 # MAIN CHATBOT CONTROLLER
 # --------------------------------------------------
 
+def _is_mood_direction_confirmation(user_message, conversation_context):
+    """Recognize a short affirmative reply to the mood-direction question."""
+
+    if not isinstance(user_message, str) or not isinstance(conversation_context, dict):
+        return False
+
+    history = conversation_context.get("conversation_history", [])
+    if not isinstance(history, list):
+        return False
+
+    previous_assistant_message = ""
+    for item in reversed(history):
+        if isinstance(item, dict) and item.get("role") == "assistant":
+            previous_assistant_message = str(item.get("message") or "")
+            break
+
+    previous = previous_assistant_message.lower()
+
+    asked_about_mood_direction = (
+        re.search(r"\bmatch(?:es)?\b.{0,100}\bmood\b", previous)
+        and re.search(r"\bshift\b|\bdifferent feeling\b|\btakes your mind off\b", previous)
+    )
+    if not asked_about_mood_direction:
+        return False
+
+    reply = re.sub(r"(.)\1{2,}", r"\1\1", user_message.lower()).strip()
+    if re.search(r"\b(no|not|don't|do not|rather|instead)\b", reply):
+        return False
+
+    affirmative = re.search(
+        r"\b(yes|yeah|yep|yup|yaa|sure|okay|ok|please|plz|go ahead)\b",
+        reply,
+    )
+    explicit_request = re.search(r"\b(suggest|recommend|show me)\b", reply)
+
+    return bool(affirmative or explicit_request)
+
+
+def _resolve_pending_clarification(user_message, pending_question):
+    """Resolve movie-title-versus-mood clarification without guessing."""
+
+    title_match = re.search(
+        r"""movie titled ['"]([^'"]+)['"]""",
+        pending_question or "",
+        flags=re.IGNORECASE,
+    )
+
+    if not title_match:
+        return None
+
+    original_term = title_match.group(1).strip()
+    reply = user_message.lower().strip(" .!?")
+
+    # Check mood intent first to avoid misclassifying "movie recommendations".
+    mood_patterns = (
+        r"\b(mood|feeling|emotion|recommendations?|suggestions?)\b",
+        r"\bmake me feel\b",
+        r"\bbased on (the )?(feeling|mood|emotion)\b",
+    )
+
+    title_patterns = (
+        r"\b(actual film|actual movie|movie itself|film itself)\b",
+        r"\b(the movie|the film|the title|movie title)\b",
+        r"\bi mean (the )?(movie|film)\b",
+    )
+
+    if any(re.search(pattern, reply) for pattern in mood_patterns):
+        return f"Recommend movies that make me feel {original_term}"
+
+    if any(re.search(pattern, reply) for pattern in title_patterns):
+        return f"Tell me about {original_term}"
+
+    return None
+
+
 @log_chat_duration
 def process_chat_message(
     user_message,
     conversation_context=None,
     selected_filters=None,
     limit=10,
+    on_stream_chunk=None,
 ):
     """Process a user message through the FeelFlix chatbot."""
 
@@ -1269,49 +1879,52 @@ def process_chat_message(
     if conversation_context is None:
         conversation_context = create_conversation_context()
 
-    # Resolve answers to a previous ambiguous title-versus-mood question.
+    # Resolve only movie-title-versus-mood clarifications.
     pending_question = (
         conversation_context.get("pending_clarification")
         if isinstance(conversation_context, dict)
         else None
     )
 
-    if pending_question:
-        title_match = re.search(
-            r"movie titled ['\"]([^'\"]+)['\"]",
+    is_title_mood_question = bool(
+        pending_question
+        and re.search(
+            r"""movie titled ['"]([^'"]+)['"]""",
             pending_question,
             flags=re.IGNORECASE,
         )
+    )
 
-        if title_match:
-            original_term = title_match.group(1).strip()
-            clarification_reply = user_message.lower().strip(" .!?")
+    if is_title_mood_question:
+        resolved_message = _resolve_pending_clarification(
+            user_message,
+            pending_question,
+        )
 
-            title_replies = {
-                "the movie", "movie", "the film", "film",
-                "the title", "movie title", "the movie title",
-                "i mean the movie", "the movie itself",
+        if resolved_message:
+            user_message = resolved_message
+            conversation_context["pending_clarification"] = None
+            conversation_context["last_assistant_question"] = None
+        else:
+            # Do not guess when the user's answer is unclear.
+            assistant_response = pending_question
+            add_user_message(conversation_context, user_message)
+            add_assistant_message(conversation_context, assistant_response)
+
+            return {
+                "success": True,
+                "response": assistant_response,
+                "message": assistant_response,
+                "parsed_query": {},
+                "recommendations": [],
+                "recommendation_result": None,
+                "database_result": None,
+                "movie_result": None,
+                "conversation_context": conversation_context,
+                "conversation_summary": get_conversation_summary(
+                    conversation_context
+                ),
             }
-
-            mood_replies = {
-                "the mood", "mood", "the feeling", "feeling",
-                "the emotion", "emotion", "recommendations",
-                "movie recommendations", "recommend movies",
-                "movies for that mood",
-            }
-
-            if clarification_reply in title_replies:
-                user_message = f"Tell me about {original_term}"
-
-            elif clarification_reply in mood_replies:
-                user_message = (
-                    f"Recommend movies that make me feel {original_term}"
-                )
-
-            else:
-                # Keep the original ambiguity active if the answer
-                # does not clearly select either meaning.
-                user_message = original_term
 
     recommendations = []
     recommendation_result = None
@@ -1325,6 +1938,11 @@ def process_chat_message(
     # STEP 3: HANDLE DATABASE STATISTICS
 
     if _is_statistics_request(user_message):
+
+        conversation_context = add_user_message(
+            conversation_context,
+            user_message,
+        )
 
         try:
             logger.info(
@@ -1351,18 +1969,83 @@ def process_chat_message(
 
     else:
 
-        # Resolve conversation references before extracting literal titles.
-        movie_title = _resolve_movie_reference(
-            user_message,
-            conversation_context,
-        )
+        # Comparison requests must reach the query parser with all titles intact.
+        is_comparison_request = _is_movie_comparison_request(user_message)
 
-        if not movie_title:
-            movie_title = _extract_movie_title(
-                user_message
+        if not is_comparison_request:
+            movie_title = _resolve_movie_reference(
+                user_message,
+                conversation_context,
             )
 
-        if movie_title:
+            if not movie_title:
+                movie_title = _extract_movie_title(
+                    user_message
+                )
+
+        if _is_similar_movies_request(user_message):
+            conversation_context = add_user_message(
+                conversation_context,
+                user_message,
+            )
+
+            try:
+                similar_title = _extract_similar_movie_title(user_message)
+
+                if similar_title:
+                    movie_result = _get_movie_details(similar_title)
+                    base_movie = _get_single_movie_record(movie_result)
+                else:
+                    base_movie = conversation_context.get("selected_movie")
+
+                if base_movie and base_movie.get("id"):
+                    conversation_context["selected_movie"] = {
+                        "id": base_movie.get("id"),
+                        "title": base_movie.get("title"),
+                        "release_year": base_movie.get("release_year"),
+                    }
+
+                    assistant_response = _get_similar_movie_recommendations(
+                        base_movie,
+                        conversation_context,
+                        limit=limit,
+                    )
+                elif similar_title:
+                    assistant_response = _format_movie_details_response(
+                        movie_result,
+                        similar_title,
+                    )
+                else:
+                    assistant_response = (
+                        "Which movie would you like me to find similar movies to?"
+                    )
+
+            except Exception:
+                logger.exception("Similar-movie recommendation failed.")
+                assistant_response = (
+                    "I couldn't retrieve similar movies right now. Please try again."
+                )
+
+        elif _is_trailer_request(user_message) and not movie_title:
+            conversation_context = add_user_message(
+                conversation_context,
+                user_message,
+            )
+            assistant_response = (
+                "Which movie would you like the trailer for?"
+            )
+
+        elif _is_watch_provider_request(user_message) and not movie_title:
+            conversation_context = add_user_message(
+                conversation_context,
+                user_message,
+            )
+            assistant_response = (
+                "Which movie would you like me to check streaming "
+                "availability for?"
+            )
+
+        elif movie_title:
 
             conversation_context = add_user_message(
                 conversation_context,
@@ -1380,11 +2063,29 @@ def process_chat_message(
                 single_movie = _get_single_movie_record(movie_result)
 
                 if single_movie:
-                    assistant_response = _generate_gemini_movie_explanation(
-                        user_message=user_message,
-                        requested_title=movie_title,
-                        movie=single_movie,
+                    conversation_context["selected_movie"] = {
+                        "id": single_movie.get("id"),
+                        "title": single_movie.get("title"),
+                        "release_year": single_movie.get("release_year"),
+                    }
+                    conversation_context["updated_at"] = (
+                        datetime.now().isoformat()
                     )
+
+                    if _is_trailer_request(user_message):
+                        assistant_response = _get_movie_trailers(
+                            single_movie
+                        )
+                    elif _is_watch_provider_request(user_message):
+                        assistant_response = _get_movie_watch_providers(
+                            single_movie
+                        )
+                    else:
+                        assistant_response = _generate_gemini_movie_explanation(
+                            user_message=user_message,
+                            requested_title=movie_title,
+                            movie=single_movie,
+                        )
                 else:
                     assistant_response = _format_movie_details_response(
                         movie_result,
@@ -1405,6 +2106,9 @@ def process_chat_message(
 
     should_parse_query = (
         not _is_statistics_request(user_message)
+        and not _is_watch_provider_request(user_message)
+        and not _is_trailer_request(user_message)
+        and not _is_similar_movies_request(user_message)
         and not movie_title
     )
 
@@ -1441,6 +2145,43 @@ def process_chat_message(
         if not isinstance(parsed_query, dict):
             parsed_query = {}
 
+        # A short affirmative answer to the mood-direction question means:
+        # recommend movies matching the current mood unless the user chose
+        # a different target mood explicitly.
+        if _is_mood_direction_confirmation(
+            user_message,
+            conversation_context,
+        ):
+            current_emotions = conversation_context.get("current_emotions", [])
+            if isinstance(current_emotions, str):
+                current_emotions = [current_emotions]
+
+            if not current_emotions:
+                current_mood = conversation_context.get("current_mood")
+                if current_mood:
+                    current_emotions = [current_mood]
+
+            parsed_query.update({
+                "intent": "emotion_based_recommendation",
+                "request_type": "emotion_based",
+                "needs_clarification": False,
+                "clarification_needed": False,
+                "desired_emotions": [],
+                "desired_experiences": [],
+            })
+
+            if current_emotions:
+                parsed_query["current_emotions"] = list(current_emotions)
+                parsed_query["current_emotion"] = (
+                    conversation_context.get("current_emotion")
+                    or current_emotions[0]
+                )
+
+            logger.info(
+                "Mood confirmation detected; recommending for current emotions: %s",
+                current_emotions,
+            )
+
         # STEP 5A: MERGE SIDEBAR FILTERS
 
         parsed_query = _merge_selected_filters(
@@ -1457,9 +2198,66 @@ def process_chat_message(
             user_message=user_message,
         )
 
-        # STEP 7: HANDLE ORDINARY DATABASE SEARCH
+        route = resolve_route(
+            user_message=user_message,
+            parsed_query=parsed_query,
+            movie_title=movie_title,
+            is_statistics=_is_statistics_request(user_message),
+            is_watch_provider=_is_watch_provider_request(user_message),
+            is_movie_search=_is_movie_search_request(user_message),
+        )
 
-        if _is_movie_search_request(user_message):
+        logger.info(
+            "Assistant route selected: %s",
+            route["handler"],
+        )
+
+        # STEP 7: HANDLE MOVIE COMPARISON
+
+        if route["handler"] == "movie_comparison":
+
+            comparison_titles = parsed_query.get("movie_titles", [])
+
+            if not isinstance(comparison_titles, list):
+                comparison_titles = []
+
+            comparison_titles = [
+                title.strip()
+                for title in comparison_titles
+                if isinstance(title, str) and title.strip()
+            ][:5]
+
+            if len(comparison_titles) < 2:
+                assistant_response = (
+                    "Which two movies would you like me to compare? "
+                    "Please share their titles."
+                )
+
+            else:
+                try:
+                    comparison_result = _compare_movies_in_database(
+                        comparison_titles
+                    )
+
+                    assistant_response = (
+                        _format_movie_comparison_results(
+                            comparison_result
+                        )
+                    )
+
+                    database_result = comparison_result
+
+                except Exception:
+                    logger.exception("Movie comparison failed.")
+
+                    assistant_response = (
+                        "I'm unable to compare those movies right now. "
+                        "Please try again."
+                    )
+
+        # STEP 8: HANDLE ORDINARY DATABASE SEARCH
+
+        elif route["handler"] == "movie_search":
 
             try:
                 search_text = (
@@ -1491,7 +2289,7 @@ def process_chat_message(
 
         # STEP 8: HANDLE CLARIFICATION
 
-        elif _needs_clarification(parsed_query):
+        elif route["handler"] == "clarification":
 
             assistant_response = _get_clarification_question(
                 parsed_query
@@ -1499,7 +2297,7 @@ def process_chat_message(
 
         # STEP 8: HANDLE MOVIE RECOMMENDATIONS
 
-        elif _should_generate_recommendations(parsed_query):
+        elif route["handler"] == "recommendations":
 
             try:
                 logger.info(
@@ -1558,9 +2356,17 @@ def process_chat_message(
                     conversation_context=conversation_context,
                 )
 
-                assistant_response = generate_response(
-                    prompt
-                )
+                if callable(on_stream_chunk):
+                    response_parts = []
+
+                    for chunk in stream_response(prompt):
+                        response_parts.append(chunk)
+                        on_stream_chunk(chunk)
+
+                    assistant_response = "".join(response_parts)
+
+                else:
+                    assistant_response = generate_response(prompt)
 
                 if (
                     not isinstance(assistant_response, str)
