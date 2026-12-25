@@ -265,3 +265,62 @@ def test_comforting_ending_preference_is_preserved(local_extraction):
 
     assert result["ending_preference"] == "happy"
     assert result["is_happy_ending"] is True
+
+def test_sharing_current_emotion_does_not_trigger_recommendation(local_extraction):
+    result = query_parser.parse_user_query("I feel sad")
+
+    assert result["intent"] == "general_conversation"
+    assert "sadness" in result["current_emotions"]
+
+
+def test_wanting_uplifting_feeling_without_movie_request_is_not_recommendation(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "I feel sad and want something uplifting"
+    )
+
+    assert result["intent"] == "general_conversation"
+    assert "feel_good" in result["desired_experiences"]
+
+
+def test_casual_genre_preference_does_not_trigger_recommendation(
+    local_extraction,
+):
+    result = query_parser.parse_user_query("I like comedy movies")
+
+    assert result["intent"] == "general_conversation"
+    assert "Comedy" in result["genres"]
+
+
+def test_movie_search_with_language_and_year_is_preserved(local_extraction):
+    result = query_parser.parse_user_query("Hindi movies after 2020")
+
+    assert result["language"] == "Hindi"
+    assert result["min_year"] == 2021
+    assert result["intent"] == "movie_search"
+
+
+def test_want_a_movie_with_desired_emotion_triggers_recommendation(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "I want a movie that makes me happy"
+    )
+
+    assert result["intent"] in (
+        "emotion_based_recommendation",
+        "mood_transformation",
+    )
+
+def test_explicit_movie_recommendation_still_triggers_recommendation(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "Recommend a comedy movie"
+    )
+
+    assert result["intent"] in (
+        "genre_based_recommendation",
+        "mood_transformation",
+    )

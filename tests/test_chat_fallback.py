@@ -513,78 +513,156 @@ def test_watch_provider_request_detection():
 
 
 def test_watch_providers_formats_all_categories(monkeypatch):
-    monkeypatch.setattr(
-        chat.tmdb_service,
-        "get_tmdb_watch_providers",
-        lambda tmdb_id, region: {
-            "region": "IN",
-            "link": "https://www.themoviedb.org/movie/1/watch",
-            "providers": {
-                "flatrate": [{"provider_name": "Netflix"}],
-                "rent": [{"provider_name": "Apple TV"}],
-                "buy": [{"provider_name": "Google Play"}],
-                "free": [{"provider_name": "MX Player"}],
-                "ads": [{"provider_name": "YouTube"}],
-            },
-        },
-    )
+    import json
 
-    result = chat._get_movie_watch_providers(
-        {"title": "Dangal", "tmdb_id": 1}
-    )
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
+    monkeypatch.setattr(chat.settings, "WATCH_PROVIDER_REGION", "IN")
+
+    responses = [
+        {
+            "title_results": [{
+                "id": 1167599,
+                "tmdb_id": 323262,
+                "tmdb_type": "movie",
+                "type": "movie",
+                "year": 2016,
+            }]
+        },
+        [
+            {"name": "Netflix", "type": "sub", "region": "IN",
+             "format": "4K", "web_url": "https://www.netflix.com/title/123"},
+            {"name": "Apple TV", "type": "rent", "region": "IN"},
+            {"name": "Google Play", "type": "buy", "region": "IN"},
+            {"name": "MX Player", "type": "free", "region": "IN"},
+            {"name": "YouTube", "type": "tve", "region": "IN"},
+        ],
+    ]
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.data).encode("utf-8")
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(chat, "urlopen", fake_urlopen)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Holidays",
+        "tmdb_id": 323262,
+        "year": 2016,
+    })
 
     for expected in (
-        "Dangal", "IN", "Netflix", "Apple TV",
+        "Holidays", "IN", "Netflix", "Apple TV",
         "Google Play", "MX Player", "YouTube",
-        "TMDB", "Checked at (UTC)",
+        "Watchmode", "Checked at (UTC)", "4K",
     ):
         assert expected in result
 
-    assert "https://www.themoviedb.org/movie/1/watch" in result
+    assert "https://www.netflix.com/title/123" in result
+    assert len(calls) == 2
+    assert "search_field=tmdb_movie_id" in calls[0].full_url
+    assert "title/1167599/sources/" in calls[1].full_url
 
 
 def test_watch_providers_without_tmdb_id(monkeypatch):
     def unexpected_call(*args, **kwargs):
-        pytest.fail("Provider lookup must not run without TMDB ID.")
+        pytest.fail("Watchmode must not be called without a TMDB ID.")
 
-    monkeypatch.setattr(
-        chat.tmdb_service,
-        "get_tmdb_watch_providers",
-        unexpected_call,
-    )
+    monkeypatch.setattr(chat, "urlopen", unexpected_call)
 
     result = chat._get_movie_watch_providers({"title": "Dangal"})
 
     assert "TMDB movie ID" in result
 
 
+def test_watch_providers_without_api_key(monkeypatch):
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "")
+
+    def unexpected_call(*args, **kwargs):
+        pytest.fail("Watchmode must not be called without an API key.")
+
+    monkeypatch.setattr(chat, "urlopen", unexpected_call)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "tmdb_id": 1,
+    })
+
+    assert "not configured" in result
+
+
 def test_watch_providers_without_region_data(monkeypatch):
-    monkeypatch.setattr(
-        chat.tmdb_service,
-        "get_tmdb_watch_providers",
-        lambda *args, **kwargs: None,
-    )
+    import json
 
-    result = chat._get_movie_watch_providers(
-        {"title": "Dangal", "tmdb_id": 1}
-    )
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
 
-    assert "doesn't confirm" in result
+    responses = [
+        {
+            "title_results": [{
+                "id": 123,
+                "tmdb_id": 1,
+                "tmdb_type": "movie",
+                "type": "movie",
+                "year": 2016,
+            }]
+        },
+        [],
+    ]
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.data).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(chat, "urlopen", fake_urlopen)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "tmdb_id": 1,
+        "year": 2016,
+    })
+
+    assert "does not prove" in result
+    assert "Watchmode" in result
 
 
 def test_watch_providers_api_failure(monkeypatch):
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
+
     def provider_failure(*args, **kwargs):
-        raise RuntimeError("TMDB unavailable")
+        raise RuntimeError("Simulated Watchmode failure")
 
-    monkeypatch.setattr(
-        chat.tmdb_service,
-        "get_tmdb_watch_providers",
-        provider_failure,
-    )
+    monkeypatch.setattr(chat, "urlopen", provider_failure)
 
-    result = chat._get_movie_watch_providers(
-        {"title": "Dangal", "tmdb_id": 1}
-    )
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "tmdb_id": 1,
+    })
 
     assert "couldn't check streaming availability" in result
 

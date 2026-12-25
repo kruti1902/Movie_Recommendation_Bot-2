@@ -1,4 +1,3 @@
-
 """
 FeelFlix - Main Chatbot Controller
 
@@ -12,9 +11,14 @@ Connects:
 7. Gemini response generation
 """
 
+from sqlalchemy import or_, func
+
 import logging
 import re
 import time
+import json
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 from functools import wraps
 
@@ -58,6 +62,7 @@ from app.services.movie_query_service import (
     get_movie_details,
     compare_movies,
     search_movies,
+    serialize_movie,
 )
 
 
@@ -206,6 +211,43 @@ def _is_watch_provider_request(user_message):
     )
 
 
+
+def _extract_watch_provider_movie_details(user_message):
+    """Extract a movie title and optional release year from an OTT question."""
+
+    if not isinstance(user_message, str):
+        return None, None
+
+    patterns = (
+        r"^where\s+can\s+i\s+watch\s+(.+?)\s*[?.!]*$",
+        r"^where\s+to\s+watch\s+(.+?)\s*[?.!]*$",
+        r"^which\s+(?:ott|streaming)\s+platform\s+(?:has|streams|offers)\s+(.+?)\s*[?.!]*$",
+        r"^is\s+(.+?)\s+available\s+on\s+(?:netflix|prime|amazon|hotstar|disney|jio|zee5)\s*[?.!]*$",
+    )
+
+    for pattern in patterns:
+        match = re.match(pattern, user_message.strip(), flags=re.IGNORECASE)
+        if not match:
+            continue
+
+        candidate = match.group(1).strip().strip("\"'")
+
+        year_match = re.search(
+            r"[\(\[\{]?\s*((?:18|19|20)\d{2})\s*[\)\]\}]?\s*$",
+            candidate,
+        )
+
+        year = int(year_match.group(1)) if year_match else None
+
+        if year_match:
+            candidate = candidate[:year_match.start()]
+
+        title = candidate.strip(" \t-–—()[]{}.,!?\"'")
+
+        if title:
+            return title, year
+
+    return None, None
 
 def _is_trailer_request(user_message):
     """Detect requests for movie trailers or teasers."""
@@ -609,6 +651,71 @@ def _get_movie_details(title):
         db.close()
 
 
+def _get_movie_details_by_year(title, year):
+    """Find exact title/original-title matches for a specific release year."""
+
+    db = SessionLocal()
+    try:
+        normalized_title = title.strip().casefold()
+
+        matches = (
+            db.query(Movie)
+            .filter(
+                Movie.release_year == year,
+                or_(
+                    func.lower(Movie.title) == normalized_title,
+                    func.lower(Movie.original_title) == normalized_title,
+                ),
+            )
+            .all()
+        )
+
+        unique_matches = {}
+        for movie in matches:
+            overview = (movie.overview or "").strip().casefold()
+
+            if overview:
+                key = (
+                    (movie.title or "").strip().casefold(),
+                    movie.release_year,
+                    overview,
+                )
+            else:
+                key = (
+                    ("tmdb", movie.tmdb_id)
+                    if movie.tmdb_id is not None
+                    else ("row", movie.id)
+                )
+
+            existing = unique_matches.get(key)
+
+            if existing is None or (
+                (existing.data_source or "").lower() != "tmdb"
+                and (movie.data_source or "").lower() == "tmdb"
+            ):
+                unique_matches[key] = movie
+
+        matches = list(unique_matches.values())
+        matches.sort(
+            key=lambda movie: (
+                (movie.data_source or "").lower() != "tmdb",
+                -(movie.vote_count or 0),
+                -(movie.rating or 0),
+            )
+        )
+
+        if not matches:
+            return None
+
+        if len(matches) == 1:
+            return serialize_movie(matches[0])
+
+        return {
+            "multiple_matches": True,
+            "matches": [serialize_movie(movie) for movie in matches],
+        }
+    finally:
+        db.close()
 
 
 
@@ -935,7 +1042,7 @@ def _get_single_movie_record(result):
 
 
 def _get_movie_watch_providers(movie):
-    """Return country-specific streaming availability from TMDB."""
+    """Return verified Watchmode streaming availability for a movie."""
 
     if not isinstance(movie, dict):
         return "I couldn't identify the movie record."
@@ -945,75 +1052,166 @@ def _get_movie_watch_providers(movie):
     if not tmdb_id:
         return (
             "I don't have a TMDB movie ID for this title, "
-            "so I can't check its streaming availability."
+            "so I can't verify its streaming availability."
         )
+
+    api_key = getattr(settings, "WATCHMODE_API_KEY", "")
+    if not api_key:
+        return "Streaming availability lookup is not configured yet."
 
     region = getattr(settings, "WATCH_PROVIDER_REGION", "IN")
+    title = movie.get("title") or movie.get("original_title") or "This movie"
+
+    expected_year = movie.get("year")
+    if not expected_year:
+        release_date = movie.get("release_date")
+        if isinstance(release_date, str) and len(release_date) >= 4:
+            if release_date[:4].isdigit():
+                expected_year = int(release_date[:4])
+
+    def watchmode_get(path, params=None):
+        url = f"https://api.watchmode.com/v1/{path}"
+        if params:
+            url += "?" + urlencode(params)
+
+        request = Request(
+            url,
+            headers={
+                "X-API-Key": api_key,
+                "Accept": "application/json",
+            },
+        )
+
+        with urlopen(request, timeout=12) as response:
+            return json.loads(response.read().decode("utf-8"))
 
     try:
-        result = tmdb_service.get_tmdb_watch_providers(
-            tmdb_id,
-            region=region,
+        search_result = watchmode_get(
+            "search/",
+            {
+                "search_field": "tmdb_movie_id",
+                "search_value": str(tmdb_id),
+            },
         )
+
+        if not isinstance(search_result, dict):
+            return "I couldn't verify streaming availability right now."
+
+        candidates = search_result.get("title_results", [])
+
+        matched_title = next(
+            (
+                item for item in candidates
+                if isinstance(item, dict)
+                and str(item.get("tmdb_id")) == str(tmdb_id)
+                and item.get("tmdb_type") == "movie"
+                and item.get("type") == "movie"
+                and (
+                    not expected_year
+                    or not item.get("year")
+                    or str(item.get("year")) == str(expected_year)
+                )
+            ),
+            None,
+        )
+
+        if not matched_title:
+            return (
+                f"I couldn't find a verified Watchmode match for "
+                f"**{title}** ({expected_year or 'year unknown'}). "
+                "I don't want to guess its streaming platforms."
+            )
+
+        watchmode_id = matched_title.get("id")
+
+        if not watchmode_id:
+            return f"I couldn't verify streaming information for **{title}**."
+
+        sources = watchmode_get(
+            f"title/{watchmode_id}/sources/",
+            {"regions": region},
+        )
+
+        if not isinstance(sources, list):
+            return "I couldn't verify streaming availability right now."
+
     except Exception:
         logger.exception(
-            "Streaming provider lookup failed for %s",
-            movie.get("title"),
+            "Watchmode provider lookup failed for %s",
+            title,
         )
         return "I couldn't check streaming availability right now."
 
-    title = movie.get("title") or movie.get("original_title") or "This movie"
-
-    if not isinstance(result, dict):
-        return (
-            f"TMDB returned no streaming-provider information for "
-            f"**{title}** in **{region}**. This doesn't confirm that "
-            "the movie is unavailable on every service."
-        )
-
-    categories = (
-        ("flatrate", "Subscription"),
-        ("rent", "Rent"),
-        ("buy", "Buy"),
-        ("free", "Free"),
-        ("ads", "Ad-supported"),
-    )
+    categories = {
+        "sub": "Subscription",
+        "rent": "Rent",
+        "buy": "Buy",
+        "free": "Free / Ad-supported",
+        "tve": "TV Channel App",
+    }
 
     lines = [
         f"### Where to watch {title}",
-        f"**Region:** {result.get('region', region)}",
+        f"**Region:** {region}",
     ]
 
-    found_provider = False
+    valid_sources = [
+        item for item in sources
+        if isinstance(item, dict)
+        and item.get("name")
+        and item.get("type") in categories
+        and item.get("region") in (None, region)
+    ]
 
-    providers = result.get("providers", {})
-
-    for key, label in categories:
-        entries = providers.get(key, [])
-        names = [
-            item.get("provider_name")
-            for item in entries
-            if isinstance(item, dict) and item.get("provider_name")
-        ]
-
-        if names:
-            found_provider = True
-            lines.append(f"- **{label}:** {', '.join(names)}")
-
-    if not found_provider:
+    if not valid_sources:
         lines.append(
-            "TMDB has no provider listings for this movie in this region."
+            "Watchmode currently has no provider listings for this "
+            "title in this region. This does not prove that the movie "
+            "is unavailable on every streaming service."
         )
+    else:
+        for source_type, label in categories.items():
+            entries = [
+                item for item in valid_sources
+                if item.get("type") == source_type
+            ]
 
-    checked_at = datetime.now(timezone.utc).isoformat()
-    lines.append(f"**Checked at (UTC):** {checked_at}")
+            if not entries:
+                continue
+
+            lines.append(f"\n**{label}:**")
+
+            for item in entries:
+                name = item["name"]
+                details = []
+
+                if item.get("format"):
+                    details.append(str(item["format"]))
+
+                if item.get("price") is not None:
+                    details.append(f"Price: {item['price']}")
+
+                if item.get("seasons") and item["seasons"] > 0:
+                    details.append(f"{item['seasons']} season(s)")
+
+                suffix = f" ({', '.join(details)})" if details else ""
+                lines.append(f"- {name}{suffix}")
+
+                web_url = item.get("web_url")
+                if (
+                    isinstance(web_url, str)
+                    and web_url.startswith("https://")
+                ):
+                    lines.append(f"  - [Open on {name}]({web_url})")
+
     lines.append(
-        "**Source:** TMDB's latest available provider data; "
-        "availability may change."
+        "**Source:** Watchmode. Availability can change; "
+        "confirm on the streaming service."
     )
-
-    if result.get("link"):
-        lines.append(f"[View provider details on TMDB]({result['link']})")
+    lines.append(
+        f"**Checked at (UTC):** "
+        f"{datetime.now(timezone.utc).isoformat()}"
+    )
 
     return "\n".join(lines)
 
@@ -1933,6 +2131,7 @@ def process_chat_message(
     parsed_query = {}
 
     movie_title = None
+    movie_year = None
     assistant_response = ""
 
     # STEP 3: HANDLE DATABASE STATISTICS
@@ -1979,9 +2178,13 @@ def process_chat_message(
             )
 
             if not movie_title:
-                movie_title = _extract_movie_title(
-                    user_message
-                )
+                if _is_watch_provider_request(user_message):
+                    movie_title, movie_year = (
+                        _extract_watch_provider_movie_details(user_message)
+                    )
+
+                if not movie_title:
+                    movie_title = _extract_movie_title(user_message)
 
         if _is_similar_movies_request(user_message):
             conversation_context = add_user_message(
@@ -2058,7 +2261,13 @@ def process_chat_message(
                     movie_title,
                 )
 
-                movie_result = _get_movie_details(movie_title)
+                if _is_watch_provider_request(user_message) and movie_year:
+                    movie_result = _get_movie_details_by_year(
+                        movie_title,
+                        movie_year,
+                    )
+                else:
+                    movie_result = _get_movie_details(movie_title)
 
                 single_movie = _get_single_movie_record(movie_result)
 
@@ -2087,10 +2296,32 @@ def process_chat_message(
                             movie=single_movie,
                         )
                 else:
-                    assistant_response = _format_movie_details_response(
-                        movie_result,
-                        movie_title,
-                    )
+                    if _is_watch_provider_request(user_message):
+                        if isinstance(movie_result, dict) and movie_result.get("multiple_matches"):
+                            candidates = movie_result.get("matches", [])
+                            lines = [
+                                f"I found multiple matches for **{movie_title}**"
+                                + (f" ({movie_year})" if movie_year else "")
+                                + ". Which one do you mean?"
+                            ]
+                            for candidate in candidates[:5]:
+                                lines.append(
+                                    f"- **{candidate.get('title', 'Unknown title')}** "
+                                    f"({candidate.get('release_year', 'Year unknown')})"
+                                )
+                            assistant_response = "\n".join(lines)
+                        else:
+                            assistant_response = (
+                                f"I couldn't find **{movie_title}**"
+                                + (f" ({movie_year})" if movie_year else "")
+                                + " in the movie database, so I can't verify its "
+                                "streaming availability."
+                            )
+                    else:
+                        assistant_response = _format_movie_details_response(
+                            movie_result,
+                            movie_title,
+                        )
 
             except Exception:
                 logger.exception(

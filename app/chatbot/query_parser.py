@@ -1771,6 +1771,36 @@ def parse_user_query(
         or extracted_data.get("clarification_needed")
     )
 
+    # Only promote extracted preferences when the user actually
+    # requests a movie, rather than merely sharing feelings or tastes.
+    explicit_movie_request = bool(re.search(
+        r"\b(recommend|suggest|show me|find me|search for|"
+        r"look for|give me|list|movies about|films about|"
+        r"movie about|films related to|movies related to|"
+        r"similar to|movies like|films like)\b",
+        user_message,
+        re.IGNORECASE,
+    ))
+
+    # "I want a comedy to forget my bad day" is also an explicit
+    # movie request even though it does not use "recommend".
+    if genres and re.search(
+        r"\b(?:i|we)\s+(?:really\s+)?want\s+(?:a|an|some)\b",
+        user_message,
+        re.IGNORECASE,
+    ):
+        explicit_movie_request = True
+
+    # "I want a movie that makes me happy" is an explicit
+    # recommendation request when an emotional preference is detected.
+    if (desired_emotions or desired_experiences) and re.search(
+        r"\b(?:i|we)\s+(?:really\s+)?want\s+(?:a|an|some)\s+"
+        r"(?:good\s+)?(?:movie|film)\b",
+        user_message,
+        re.IGNORECASE,
+    ):
+        explicit_movie_request = True
+
     # Preserve explicit details and comparison requests.
     if (
         intent not in ("movie_details", "movie_comparison")
@@ -1803,26 +1833,40 @@ def parse_user_query(
 
         direction = extracted_data.get("emotion_direction")
 
-        if direction in ("CHANGE", "INTENSIFY", "ESCAPE"):
-            intent = "mood_transformation"
+        if explicit_movie_request:
+            if direction in ("CHANGE", "INTENSIFY", "ESCAPE"):
+                intent = "mood_transformation"
 
-        elif desired_emotions or desired_experiences:
-            intent = "emotion_based_recommendation"
+            elif desired_emotions or desired_experiences:
+                intent = "emotion_based_recommendation"
 
-        elif genres:
-            intent = "genre_based_recommendation"
+            elif genres:
+                intent = "genre_based_recommendation"
 
-        elif story_preferences:
-            intent = "story_based_recommendation"
+            elif story_preferences:
+                intent = "story_based_recommendation"
 
-        elif has_movie_filters:
-            intent = "movie_search"
+            elif has_movie_filters:
+                intent = "movie_search"
 
-        elif (
-            intent == "general_conversation"
-            and extracted_data.get("movie_title_query")
+            elif (
+                intent == "general_conversation"
+                and extracted_data.get("movie_title_query")
+            ):
+                intent = "movie_title_search"
+
+        elif intent in (
+            "mood_transformation",
+            "mixed_emotion_recommendation",
+            "emotion_based_recommendation",
+            "genre_based_recommendation",
+            "story_based_recommendation",
+        ) or (
+            intent == "movie_search"
+            and not extracted_data.get("movie_title_query")
+            and not has_movie_filters
         ):
-            intent = "movie_title_search"
+            intent = "general_conversation"
 
     extracted_data["intent"] = intent
 

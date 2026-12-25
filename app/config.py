@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     # TMDB API
     TMDB_API_KEY: str = ""
 
+    # Watchmode API
+    WATCHMODE_API_KEY: str = ""
+
     # Streaming availability region (ISO 3166-1 alpha-2)
     WATCH_PROVIDER_REGION: str = "IN"
 

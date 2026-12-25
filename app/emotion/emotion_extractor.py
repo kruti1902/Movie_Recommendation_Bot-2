@@ -1143,6 +1143,7 @@ def extract_emotion_locally(
         ),
         (
             r"\b(feel[- ]?good|uplifting|cheerful|"
+            r"that makes me happy|makes me happy|"
             r"lift my spirits|"
             r"brighten my mood|cheer me up|make me happy|"
             r"feel better|kuch achha dikhao|kuch accha dikhao|"
