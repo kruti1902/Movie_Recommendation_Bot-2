@@ -27,7 +27,7 @@ if str(PROJECT_ROOT) not in sys.path:
 import streamlit as st
 
 from ui.utils.api_client import (
-    send_chat_message_stream,
+    send_chat_message,
     reset_conversation,
 )
 
@@ -1023,31 +1023,20 @@ if user_input:
 
         with st.chat_message("assistant"):
 
-            stream_placeholder = st.empty()
-            streamed_parts = []
-
-            stream_placeholder.markdown(
-                "Understanding your message..."
-            )
-
-            def display_stream_chunk(chunk):
-                streamed_parts.append(chunk)
-                stream_placeholder.markdown(
-                    "".join(streamed_parts)
-                )
-
             try:
 
-                result = send_chat_message_stream(
-                    message=user_input,
-                    conversation_context=(
-                        st.session_state.conversation_context
-                    ),
-                    limit=10,
-                    selected_filters=selected_filters,
-                    conversation_id=st.session_state.conversation_id,
-                    on_chunk=display_stream_chunk,
-                )
+                with st.spinner(
+                    "Understanding your message and finding the right movies..."
+                ):
+                    result = send_chat_message(
+                        message=user_input,
+                        conversation_context=(
+                            st.session_state.conversation_context
+                        ),
+                        limit=10,
+                        selected_filters=selected_filters,
+                        conversation_id=st.session_state.conversation_id,
+                    )
 
             except Exception as error:
                 import logging
@@ -1083,7 +1072,7 @@ if user_input:
                     [],
                 )
 
-                stream_placeholder.markdown(assistant_message)
+                st.markdown(assistant_message)
 
                 # Display movie recommendations
 
@@ -1128,7 +1117,7 @@ if user_input:
                     else "The server did not return a valid response. Please try again."
                 )
 
-                stream_placeholder.error(error_message)
+                st.error(error_message)
 
                 st.session_state.messages.append({
                     "role": "assistant",
