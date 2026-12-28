@@ -268,6 +268,33 @@ STRONG_CONFLICT_EXPERIENCES = {
 }
 
 
+
+def is_positive_mood_change_request(preferences):
+    """Identify positive experiences in explicit mood-change requests."""
+
+    if get_emotion_direction(preferences) != "CHANGE":
+        return False
+
+    positive_experiences = {
+        "feel_good",
+        "comforting",
+        "healing",
+        "peaceful",
+        "calming",
+    }
+
+    positive_terms = set(positive_experiences)
+
+    for experience in positive_experiences:
+        positive_terms.update(
+            EXPERIENCE_ALIASES.get(experience, {experience})
+        )
+
+    desired = set(get_desired_experiences(preferences))
+
+    return bool(desired.intersection(positive_terms))
+
+
 def has_severe_negative_content(movie):
     """Detect explicit severe themes in movie metadata."""
 
@@ -316,17 +343,10 @@ def calculate_experience_score(movie, preferences):
         score = matches / len(desired)
 
     if (
-        get_emotion_direction(preferences) == "CHANGE"
-        and "feel_good" in desired
+        is_positive_mood_change_request(preferences)
+        and "bittersweet" in actual
     ):
-        if actual.intersection(STRONG_CONFLICT_EXPERIENCES):
-            score -= 0.50
-
-        if "bittersweet" in actual:
-            score -= 0.10
-
-        if has_severe_negative_content(movie):
-            score = 0.0
+        score -= 0.10
 
     return max(0.0, min(score, 1.0))
 
@@ -991,7 +1011,7 @@ def calculate_movie_score(movie, parsed_query=None):
             elif evidence_count == 1:
                 final_score = min(final_score, 0.45)
 
-        if "feel_good" in desired_experiences and has_experience_tags:
+        if is_positive_mood_change_request(preferences):
             actual_experiences = set(
                 get_movie_list(movie, "emotional_experiences")
             )
@@ -1001,11 +1021,8 @@ def calculate_movie_score(movie, parsed_query=None):
             ):
                 final_score *= 0.75
 
-        if (
-            "feel_good" in desired_experiences
-            and has_severe_negative_content(movie)
-        ):
-            final_score = 0.0
+            if has_severe_negative_content(movie):
+                final_score = 0.0
 
     return {
         "final_score": round(final_score, 4),
@@ -1161,6 +1178,15 @@ def _matches_mood_change_request(movie, preferences):
         )
         for item in desired_emotions
     )
+
+    if is_positive_mood_change_request(preferences):
+        if actual_experiences.intersection(
+            STRONG_CONFLICT_EXPERIENCES
+        ):
+            return False
+
+        if has_severe_negative_content(movie):
+            return False
 
     return experience_match or emotion_match
 

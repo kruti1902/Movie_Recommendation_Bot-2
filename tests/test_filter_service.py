@@ -176,20 +176,20 @@ def test_streaming_provider_filter(movies):
     ]
 
 
-def test_desired_experience_filter(movies):
+def test_desired_experience_does_not_hard_filter_candidates(movies):
     result = apply_movie_filters(
         movies,
         {"desired_experiences": ["heartbreaking"]},
     )
-    assert get_titles(result) == ["Aashiqui 2"]
+    assert len(result) == 3
 
 
-def test_desired_emotion_filter(movies):
+def test_desired_emotion_does_not_hard_filter_candidates(movies):
     result = apply_movie_filters(
         movies,
         {"desired_emotions": ["sadness"]},
     )
-    assert get_titles(result) == ["Aashiqui 2"]
+    assert len(result) == 3
 
 
 def test_avoid_horror_does_not_remove_unrelated_movies(movies):
@@ -390,3 +390,17 @@ def test_positive_ending_filter_excludes_bittersweet_and_unknown(movies):
         "Zindagi Na Milegi Dobara",
         "Hopeful Film",
     ]
+
+
+def test_comforting_experience_still_excludes_horror():
+    movies = [
+        {"id": 1, "title": "Horror Film", "genres": ["Horror"]},
+        {"id": 2, "title": "Drama Film", "genres": ["Drama"]},
+    ]
+
+    result = apply_movie_filters(
+        movies,
+        {"desired_experiences": ["comforting"]},
+    )
+
+    assert get_titles(result) == ["Drama Film"]

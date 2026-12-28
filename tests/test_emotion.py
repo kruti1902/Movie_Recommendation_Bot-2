@@ -216,3 +216,78 @@ def test_greeting_with_movie_request_is_not_treated_as_social_only():
     assert result["intent"] == "genre_based_recommendation"
     assert "Comedy" in result["genres"]
     assert result["language"] == "Hindi"
+
+
+def test_local_extraction_understands_rough_week_as_stress():
+    result = extractor.extract_emotion_locally(
+        "I had a really rough week at work, "
+        "give me something comforting"
+    )
+
+    assert "stress" in result["current_emotions"]
+    assert "comforting" in result["desired_experiences"]
+    assert result["emotion_direction"] == "CHANGE"
+
+
+def test_local_extraction_understands_broad_negative_content_exclusion():
+    result = extractor.extract_emotion_locally(
+        "Recommend something comforting where nothing bad happens"
+    )
+
+    assert "tragic" in result["avoid"]
+    assert "violence" in result["avoid"]
+    assert "heartbreaking" in result["avoid"]
+
+
+def test_successful_gemini_result_preserves_missing_explicit_language(monkeypatch):
+    def fake_gemini(_prompt):
+        return (
+            '{"intent": "emotion_based_recommendation", '
+            '"desired_experiences": ["comforting"], '
+            '"desired_emotions": ["peace"], '
+            '"confidence": 0.9}'
+        )
+
+    monkeypatch.setattr(extractor, "generate_response", fake_gemini)
+
+    result = extractor.extract_emotion_and_intent(
+        "Recommend a Hindi movie that makes me happy"
+    )
+
+    assert result["language"] == "Hindi"
+    assert "comforting" in result["desired_experiences"]
+    assert "peace" in result["desired_emotions"]
+
+def test_explicit_user_language_overrides_conflicting_gemini_language(monkeypatch):
+    def fake_gemini(_prompt):
+        return (
+            '{"intent": "emotion_based_recommendation", '
+            '"language": "English", '
+            '"desired_experiences": ["comforting"], '
+            '"confidence": 0.9}'
+        )
+
+    monkeypatch.setattr(extractor, "generate_response", fake_gemini)
+
+    result = extractor.extract_emotion_and_intent(
+        "Recommend a Hindi movie that makes me happy"
+    )
+
+    assert result["language"] == "Hindi"
+    assert "comforting" in result["desired_experiences"]
+
+
+def test_negated_language_is_not_extracted():
+    result = extractor.extract_emotion_locally(
+        "Recommend a movie, not Hindi"
+    )
+
+    assert result["language"] is None
+
+
+def test_requested_language_survives_negation_of_another_language():
+    result = extractor.extract_emotion_locally(
+        "Recommend a Hindi movie, not English"
+    )
+
+    assert result["language"] == "Hindi"

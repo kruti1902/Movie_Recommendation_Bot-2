@@ -854,18 +854,6 @@ def apply_movie_filters(movies, parsed_query=None):
             ),
         ),
         (
-            "emotional_experience",
-            lambda movie: matches_emotional_experiences(
-                movie, experiences
-            ),
-        ),
-        (
-            "desired_emotions",
-            lambda movie: matches_desired_emotions(
-                movie, desired_emotions
-            ),
-        ),
-        (
             "avoid",
             lambda movie: matches_avoid_preferences(movie, avoid),
         ),

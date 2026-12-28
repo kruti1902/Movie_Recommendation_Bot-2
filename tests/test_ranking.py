@@ -678,3 +678,208 @@ def test_diversity_can_reorder_movies_with_close_relevance_scores():
     assert ranked[1]["score"] == 0.83
     assert ranked[2]["score"] == 0.84
 
+
+
+def test_comforting_request_penalizes_severe_negative_content():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    good = make_movie(
+        "Comforting Story",
+        ["comforting"],
+        ["peace"],
+    )
+
+    disturbing = make_movie(
+        "Disturbing Story",
+        ["comforting"],
+        ["peace"],
+    )
+    disturbing.keywords = ["sexual assault"]
+    disturbing.overview = "A disturbing story."
+
+    good_score = calculate_movie_score(good, query)["final_score"]
+    bad_score = calculate_movie_score(disturbing, query)["final_score"]
+
+    assert good_score > bad_score
+
+
+def test_peaceful_request_penalizes_conflicting_experiences():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["peaceful"],
+        "desired_emotions": ["peace"],
+    }
+
+    good = make_movie(
+        "Peaceful Story",
+        ["peaceful"],
+        ["peace"],
+    )
+
+    conflicting = make_movie(
+        "Revenge Story",
+        ["peaceful", "revenge_driven"],
+        ["peace"],
+    )
+
+    good_score = calculate_movie_score(good, query)["final_score"]
+    bad_score = calculate_movie_score(conflicting, query)["final_score"]
+
+    assert good_score > bad_score
+
+
+def test_mood_change_does_not_accept_explicitly_conflicting_experience():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    good = make_movie(
+        "Comforting Story",
+        ["comforting"],
+        ["peace"],
+    )
+
+    conflicting = make_movie(
+        "Mixed Revenge Story",
+        ["comforting", "revenge_driven"],
+        ["peace"],
+    )
+
+    ranked = rank_movies(
+        [conflicting, good],
+        parsed_query=query,
+        top_k=10,
+    )
+
+    assert [item["movie"].title for item in ranked] == [
+        "Comforting Story"
+    ]
+
+
+def test_mood_change_keeps_untagged_movie_as_fallback():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    untagged = make_movie(
+        "Unknown Story",
+        experiences=[],
+        primary=[],
+        secondary=[],
+    )
+
+    ranked = rank_movies(
+        [untagged],
+        parsed_query=query,
+        top_k=10,
+    )
+
+    assert [item["movie"].title for item in ranked] == [
+        "Unknown Story"
+    ]
+
+
+def test_uplifting_alias_triggers_positive_mood_protection():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["uplifting"],
+        "desired_emotions": ["happy"],
+    }
+
+    movie = make_movie(
+        "Uplifting Story",
+        ["feel_good"],
+        ["happy"],
+    )
+    movie.keywords = ["sexual assault"]
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.0
+
+
+def test_positive_alias_triggers_positive_mood_protection():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["positive"],
+        "desired_emotions": ["happy"],
+    }
+
+    movie = make_movie(
+        "Positive Story",
+        ["feel_good"],
+        ["happy"],
+    )
+    movie.keywords = ["sexual assault"]
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.0
+
+
+def test_bittersweet_experience_penalty_is_preserved_for_comforting():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    normal = make_movie(
+        "Comforting Story",
+        ["comforting"],
+        ["peace"],
+    )
+
+    bittersweet = make_movie(
+        "Bittersweet Story",
+        ["comforting", "bittersweet"],
+        ["peace"],
+    )
+
+    normal_score = calculate_movie_score(
+        normal, query
+    )["component_scores"]["experience"]
+
+    bittersweet_score = calculate_movie_score(
+        bittersweet, query
+    )["component_scores"]["experience"]
+
+    assert bittersweet_score == normal_score - 0.10
+
+
+def test_match_request_does_not_apply_bittersweet_mood_change_penalty():
+    query = {
+        "emotion_direction": "MATCH",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    normal = make_movie(
+        "Comforting Story",
+        ["comforting"],
+        ["peace"],
+    )
+
+    bittersweet = make_movie(
+        "Bittersweet Story",
+        ["comforting", "bittersweet"],
+        ["peace"],
+    )
+
+    normal_score = calculate_movie_score(
+        normal, query
+    )["component_scores"]["experience"]
+
+    bittersweet_score = calculate_movie_score(
+        bittersweet, query
+    )["component_scores"]["experience"]
+
+    assert bittersweet_score == normal_score

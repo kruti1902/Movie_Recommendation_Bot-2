@@ -1060,7 +1060,10 @@ def extract_emotion_locally(
         "stress": (
             r"\b(stressed|overwhelmed|under pressure|"
             r"burned out|burnt out|exhausted|mentally exhausted|"
-            r"bad day|rough day|tough day)\b"
+            r"bad day|rough day|tough day|rough week|"
+            r"stressful week|stressful day|difficult week|"
+            r"hard week|tough week|draining week|"
+            r"bad week at work)\b"
         ),
         "boredom": r"\b(bored|uninterested|understimulated)\b",
         "confusion": r"\b(confused|uncertain|puzzled|overthinking)\b",
@@ -1082,7 +1085,7 @@ def extract_emotion_locally(
         "loneliness": r"\b(lonely|alone|isolated|akela|akele|tanha)\b",
         "heartbreak": r"\b(heartbroken|heartbreak|dil toot gaya|dil tuta|breakup hua)\b",
         "anxiety": r"\b(anxious|nervous|worried|uneasy|panicked|tension mein|pareshan|ghabrahat)\b",
-        "stress": r"\b(stressed|overwhelmed|under pressure|burned out|burnt out|exhausted|mentally exhausted|bad day|rough day|tough day|thak gaya|thak gayi|bahut pressure)\b",
+        "stress": r"\b(stressed|overwhelmed|under pressure|burned out|burnt out|exhausted|mentally exhausted|bad day|rough day|tough day|rough week|stressful week|stressful day|difficult week|hard week|tough week|draining week|bad week at work|thak gaya|thak gayi|bahut pressure)\b",
     })
 
     current_context = re.search(
@@ -1487,6 +1490,21 @@ def extract_emotion_locally(
             if preference not in result["avoid"]:
                 result["avoid"].append(preference)
 
+    # Broad requests to avoid negative or upsetting content.
+    broad_negative_content_patterns = (
+        r"\bnothing\s+(?:bad|awful|terrible|upsetting|disturbing)\s+(?:ever\s+)?happens\b",
+        r"\bno\s+(?:bad|awful|terrible|upsetting|disturbing)\s+(?:things|events)\s+(?:happen|occur)\b",
+        r"\bwithout\s+(?:any\s+)?(?:bad|awful|terrible|upsetting|disturbing)\s+(?:things|events)\b",
+    )
+
+    if any(
+        re.search(pattern, message, re.IGNORECASE)
+        for pattern in broad_negative_content_patterns
+    ):
+        for preference in ("tragic", "heartbreaking", "violence"):
+            if preference not in result["avoid"]:
+                result["avoid"].append(preference)
+
     # LANGUAGE
 
     languages = {
@@ -1513,7 +1531,10 @@ def extract_emotion_locally(
 
     for language, pattern in languages.items():
 
-        if re.search(pattern, message):
+        if re.search(pattern, message, re.IGNORECASE):
+            if _is_negated_preference(message, pattern):
+                continue
+
             result["language"] = language
             break
 
@@ -1770,6 +1791,44 @@ def extract_emotion_locally(
 # 9. MAIN EMOTION EXTRACTION FUNCTION
 # ============================================================
 
+def _merge_explicit_local_constraints(
+    gemini_result: Dict[str, Any],
+    local_result: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Supplement Gemini output with explicit, locally detected filters."""
+
+    merged = dict(gemini_result)
+
+    # Merge explicit list constraints without removing Gemini values.
+    for field in ("genres", "story_preferences", "avoid"):
+        combined = (
+            clean_string_list(merged.get(field))
+            + clean_string_list(local_result.get(field))
+        )
+        merged[field] = clean_string_list(combined)
+
+    # Explicitly detected language in the user message overrides Gemini.
+    if local_result.get("language") not in (None, ""):
+        merged["language"] = local_result["language"]
+
+    # Fill other missing scalar constraints only.
+    for field in (
+        "release_year",
+        "duration_preference",
+    ):
+        if merged.get(field) in (None, "") and local_result.get(field) not in (None, ""):
+            merged[field] = local_result[field]
+
+    # "any" is the default, not an explicit ending preference.
+    if (
+        merged.get("ending_preference") in (None, "", "any")
+        and local_result.get("ending_preference") not in (None, "", "any")
+    ):
+        merged["ending_preference"] = local_result["ending_preference"]
+
+    return validate_extraction(merged)
+
+
 def extract_emotion_and_intent(
     user_message: str,
     conversation_context: Optional[Dict[str, Any]] = None,
@@ -1968,7 +2027,17 @@ def extract_emotion_and_intent(
         if not isinstance(parsed_data, dict) or not parsed_data:
             raise ValueError("Gemini returned invalid extraction data.")
 
-        result = validate_extraction(parsed_data)
+        gemini_result = validate_extraction(parsed_data)
+
+        local_result = extract_emotion_locally(
+            user_message=user_message,
+            conversation_context=conversation_context,
+        )
+
+        result = _merge_explicit_local_constraints(
+            gemini_result,
+            local_result,
+        )
 
         logger.info(
             "PERF gemini_extraction_ms=%.2f confidence=%.2f",
