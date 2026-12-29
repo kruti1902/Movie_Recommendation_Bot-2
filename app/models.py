@@ -12,6 +12,7 @@ from datetime import datetime
 from typing import Optional
 
 from pgvector.sqlalchemy import Vector
+from sqlalchemy.dialects.postgresql import JSONB
 
 from sqlalchemy import (
     Boolean,
@@ -125,6 +126,11 @@ class Movie(Base):
 
     content_rating: Mapped[Optional[str]] = mapped_column(
         String(50),
+        nullable=True,
+    )
+
+    content_safety_metadata: Mapped[Optional[dict]] = mapped_column(
+        JSONB,
         nullable=True,
     )
 

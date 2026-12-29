@@ -11,6 +11,8 @@ from app.services.retrieval_service import (
     deduplicate_movies,
     get_candidate_limit,
     merge_movie_candidates,
+    merge_content_safety_metadata,
+    merge_movie_metadata,
 )
 
 
@@ -914,3 +916,212 @@ def test_exclude_shown_movies_with_different_ids_same_title():
     )
 
     assert [m["title"] for m in result] == ["Another Movie"]
+
+
+def test_metadata_retrieval_does_not_hard_filter_emotional_metadata(
+    monkeypatch,
+):
+    movie = {
+        "id": 1,
+        "title": "Comforting Movie",
+        "genres": ["drama"],
+        "primary_emotions": [],
+        "secondary_emotions": [],
+        "emotional_experiences": [],
+        "mood_tags": [],
+    }
+
+    fake_db = FakeDB([movie])
+    install_fake_db(monkeypatch, fake_db)
+
+    captured_filters = {}
+
+    def capture_filters(candidates, filters):
+        captured_filters.update(filters)
+        return candidates
+
+    monkeypatch.setattr(
+        "app.services.movie_query_service.apply_list_filters",
+        capture_filters,
+    )
+
+    results = retrieval.retrieve_movies_by_metadata(
+        parsed_query={
+            "genres": ["drama"],
+            "keywords": ["comfort"],
+            "primary_emotions": ["peace"],
+            "secondary_emotions": ["happiness"],
+            "emotional_experiences": ["comforting"],
+            "mood_tags": ["uplifting"],
+            "themes": ["friendship"],
+            "streaming_providers": ["Netflix"],
+        },
+        limit=5,
+    )
+
+    assert results == [movie]
+
+    assert captured_filters == {
+        "genres": ["drama"],
+        "keywords": ["comfort"],
+        "themes": ["friendship"],
+        "streaming_providers": ["Netflix"],
+    }
+
+    assert fake_db.closed is True
+
+
+def make_safety_review(status, reviewed_at, reviewer):
+    review = {
+        "status": status,
+        "evidence": (
+            "Violence described in the reviewed source."
+            if status == "present" else None
+        ),
+        "source": "full_movie_review",
+        "review_method": "human_review",
+        "reviewer": reviewer,
+        "reviewed_at": reviewed_at,
+    }
+    return review
+
+
+def test_safety_merge_preserves_single_valid_review():
+    review = make_safety_review(
+        "reviewed_absent", "2026-12-28T10:00:00Z", "reviewer_1"
+    )
+
+    result = merge_content_safety_metadata(
+        {"violence": review}, None
+    )
+
+    assert result["violence"] == review
+
+
+def test_safety_merge_keeps_latest_same_status_review():
+    older = make_safety_review(
+        "reviewed_absent", "2026-12-27T10:00:00Z", "reviewer_1"
+    )
+    newer = make_safety_review(
+        "reviewed_absent", "2026-12-28T10:00:00Z", "reviewer_2"
+    )
+
+    result = merge_content_safety_metadata(
+        {"violence": older}, {"violence": newer}
+    )
+
+    assert result["violence"]["reviewer"] == "reviewer_2"
+    assert older in result["violence"]["history"]
+
+
+def test_safety_merge_marks_conflicting_reviews_unknown():
+    present = make_safety_review(
+        "present", "2026-12-27T10:00:00Z", "reviewer_1"
+    )
+    absent = make_safety_review(
+        "reviewed_absent", "2026-12-28T10:00:00Z", "reviewer_2"
+    )
+
+    result = merge_content_safety_metadata(
+        {"violence": present}, {"violence": absent}
+    )
+
+    assert result["violence"]["status"] == "unknown"
+    assert present in result["violence"]["history"]
+    assert absent in result["violence"]["history"]
+
+
+def test_safety_merge_valid_review_overrides_unknown_status():
+    valid = make_safety_review(
+        "reviewed_absent", "2026-12-28T10:00:00Z", "reviewer_1"
+    )
+
+    result = merge_content_safety_metadata(
+        {"violence": {"status": "unknown"}},
+        {"violence": valid},
+    )
+
+    assert result["violence"]["status"] == "reviewed_absent"
+    assert result["violence"]["reviewer"] == "reviewer_1"
+
+
+def test_safety_merge_does_not_trust_invalid_review():
+    invalid = {
+        "status": "reviewed_absent",
+        "source": "full_movie_review",
+        "review_method": "human_review",
+        "reviewed_at": "2026-12-28T10:00:00Z",
+    }
+
+    result = merge_content_safety_metadata(
+        {"violence": invalid}, None
+    )
+
+    assert result["violence"] == {"status": "unknown"}
+
+
+def test_safety_merge_does_not_mutate_original_metadata():
+    import copy
+
+    first = {
+        "violence": make_safety_review(
+            "reviewed_absent", "2026-12-27T10:00:00Z", "reviewer_1"
+        )
+    }
+    second = {
+        "violence": make_safety_review(
+            "reviewed_absent", "2026-12-28T10:00:00Z", "reviewer_2"
+        )
+    }
+    original_first = copy.deepcopy(first)
+    original_second = copy.deepcopy(second)
+
+    merge_content_safety_metadata(first, second)
+
+    assert first == original_first
+    assert second == original_second
+
+
+def test_movie_metadata_merge_exposes_safety_metadata():
+    first = SimpleNamespace(
+        id=1,
+        title="Test Movie",
+        release_year=2020,
+        language="en",
+        content_safety_metadata={
+            "violence": make_safety_review(
+                "reviewed_absent",
+                "2026-12-28T10:00:00Z",
+                "reviewer_1",
+            )
+        },
+    )
+    second = SimpleNamespace(
+        id=2,
+        title="Test Movie",
+        release_year=2020,
+        language="en",
+        content_safety_metadata=None,
+    )
+
+    result = merge_movie_metadata(first, second)
+
+    assert (
+        result.content_safety_metadata["violence"]["status"]
+        == "reviewed_absent"
+    )
+
+
+def test_safety_merge_ignores_invalid_category_keys():
+    result = merge_content_safety_metadata(
+        {
+            "violence": {"status": "unknown"},
+            123: {"status": "unknown"},
+            "unsupported_category": {"status": "unknown"},
+        },
+        None,
+    )
+
+    assert result == {
+        "violence": {"status": "unknown"},
+    }

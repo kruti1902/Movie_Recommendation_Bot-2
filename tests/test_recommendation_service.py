@@ -1,3 +1,5 @@
+from app.services import recommendation_service as service
+
 from app.services.recommendation_service import (
     prepare_ranked_recommendations,
     get_applied_preferences,
@@ -167,3 +169,164 @@ def test_applied_preferences_include_duration_preference():
 
     assert preferences["duration_preference"] == "short"
     assert preferences["max_runtime"] == 120
+
+
+def test_get_recommendations_runs_pipeline_in_correct_order(monkeypatch):
+    retrieved = [
+        {"id": 1, "title": "Movie A"},
+        {"id": 2, "title": "Movie B"},
+        {"id": 3, "title": "Movie C"},
+    ]
+    filtered = [
+        {"id": 2, "title": "Movie B"},
+        {"id": 3, "title": "Movie C"},
+    ]
+    ranked_movies = [
+        ranked({"id": 3, "title": "Movie C"}, 0.95),
+        ranked({"id": 2, "title": "Movie B"}, 0.85),
+    ]
+    calls = []
+
+    def fake_retrieve(**kwargs):
+        calls.append("retrieve")
+        assert kwargs["user_query"] == "comforting Hindi movies"
+        assert kwargs["parsed_query"] == {"language": "Hindi"}
+        assert kwargs["limit"] == 40
+        assert kwargs["exclude_movie_ids"] == [1]
+        assert kwargs["exclude_movie_titles"] == ["Movie A"]
+        return retrieved
+
+    def fake_filter(**kwargs):
+        calls.append("filter")
+        assert kwargs["movies"] == [
+            {"id": 2, "title": "Movie B"},
+            {"id": 3, "title": "Movie C"},
+        ]
+        assert kwargs["parsed_query"] == {"language": "Hindi"}
+        return filtered
+
+    def fake_rank(**kwargs):
+        calls.append("rank")
+        assert kwargs["movies"] == filtered
+        assert kwargs["parsed_query"] == {"language": "Hindi"}
+        assert kwargs["top_k"] == 2
+        return ranked_movies
+
+    monkeypatch.setattr(service, "retrieve_movies_for_query", fake_retrieve)
+    monkeypatch.setattr(service, "apply_movie_filters", fake_filter)
+    monkeypatch.setattr(service, "rank_movies", fake_rank)
+
+    result = service.get_recommendations(
+        user_query="  comforting Hindi movies  ",
+        parsed_query={"language": "Hindi"},
+        limit=2,
+        retrieval_limit=40,
+        exclude_movie_ids=[1],
+        exclude_movie_titles=["Movie A"],
+    )
+
+    assert calls == ["retrieve", "filter", "rank"]
+    assert result["success"] is True
+    assert result["total_retrieved"] == 3
+    assert result["total_filtered"] == 2
+    assert result["total_recommended"] == 2
+    assert [movie["id"] for movie in result["recommendations"]] == [3, 2]
+
+
+def test_get_recommendations_excludes_previously_shown_movies_before_filtering(
+    monkeypatch,
+):
+    retrieved = [
+        {"id": 1, "title": "Already Shown"},
+        {"id": 2, "title": "New Movie"},
+    ]
+    captured = {}
+
+    monkeypatch.setattr(
+        service,
+        "retrieve_movies_for_query",
+        lambda **kwargs: retrieved,
+    )
+
+    def fake_filter(**kwargs):
+        captured["movies"] = kwargs["movies"]
+        return kwargs["movies"]
+
+    monkeypatch.setattr(service, "apply_movie_filters", fake_filter)
+    monkeypatch.setattr(
+        service,
+        "rank_movies",
+        lambda **kwargs: [ranked(movie, 0.9) for movie in kwargs["movies"]],
+    )
+
+    result = service.get_recommendations(
+        user_query="recommend something",
+        exclude_movie_ids=[1],
+    )
+
+    assert captured["movies"] == [{"id": 2, "title": "New Movie"}]
+    assert [movie["id"] for movie in result["recommendations"]] == [2]
+    assert result["total_retrieved"] == 2
+
+
+def test_get_recommendations_stops_when_retrieval_is_empty(monkeypatch):
+    calls = []
+
+    monkeypatch.setattr(
+        service,
+        "retrieve_movies_for_query",
+        lambda **kwargs: [],
+    )
+    monkeypatch.setattr(
+        service,
+        "apply_movie_filters",
+        lambda **kwargs: calls.append("filter") or [],
+    )
+    monkeypatch.setattr(
+        service,
+        "rank_movies",
+        lambda **kwargs: calls.append("rank") or [],
+    )
+
+    result = service.get_recommendations(
+        user_query="comforting movies",
+    )
+
+    assert result["success"] is True
+    assert result["total_retrieved"] == 0
+    assert result["total_filtered"] == 0
+    assert result["recommendations"] == []
+    assert calls == []
+
+
+def test_get_recommendations_stops_when_filtering_removes_all_movies(
+    monkeypatch,
+):
+    calls = []
+
+    monkeypatch.setattr(
+        service,
+        "retrieve_movies_for_query",
+        lambda **kwargs: [{"id": 1, "title": "Movie A"}],
+    )
+    monkeypatch.setattr(
+        service,
+        "apply_movie_filters",
+        lambda **kwargs: [],
+    )
+    monkeypatch.setattr(
+        service,
+        "rank_movies",
+        lambda **kwargs: calls.append("rank") or [],
+    )
+
+    result = service.get_recommendations(
+        user_query="Hindi comedy movies",
+        parsed_query={"language": "Hindi", "genres": ["Comedy"]},
+    )
+
+    assert result["success"] is True
+    assert result["total_retrieved"] == 1
+    assert result["total_filtered"] == 0
+    assert result["recommendations"] == []
+    assert calls == []

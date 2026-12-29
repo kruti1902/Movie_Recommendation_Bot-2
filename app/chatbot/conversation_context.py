@@ -32,6 +32,10 @@ LIST_PREFERENCE_FIELDS = {
     "avoid",
 }
 
+STRUCTURED_PREFERENCE_FIELDS = {
+    "content_safety",
+}
+
 SCALAR_PREFERENCE_FIELDS = {
     "language",
     "ending_preference",
@@ -50,7 +54,9 @@ SCALAR_PREFERENCE_FIELDS = {
 }
 
 ALL_PREFERENCE_FIELDS = (
-    LIST_PREFERENCE_FIELDS | SCALAR_PREFERENCE_FIELDS
+    LIST_PREFERENCE_FIELDS
+    | SCALAR_PREFERENCE_FIELDS
+    | STRUCTURED_PREFERENCE_FIELDS
 )
 
 # Search preferences are cleared for an independent new request.
@@ -96,7 +102,7 @@ FOLLOW_UP_PATTERNS = [
     r"\buski jagah\b",
     r"\biske bajay\b",
     r"\bchange karo\b",
-    r"\bdikhao\b",
+    r"^aur\s+dikhao\b",
     r"\baur batao\b",
     r"\baur movies\b",
     r"\baur dikhao\b",
@@ -131,6 +137,7 @@ NEW_REQUEST_PATTERNS = [
     r"\blooking for movies\b",
     r"\bsearch for\b",
     r"\bfilm recommendations\b",
+    r"^(?:mujhe\s+)?kuch\s+.+\s+dikhao$",
 ]
 
 
@@ -174,6 +181,10 @@ def create_conversation_context():
             "streaming_providers": [],
             "is_happy_ending": None,
             "avoid": [],
+            "content_safety": {
+                "strict": False,
+                "exclude": [],
+            },
             "intensity": None,
             "movie_title_query": None,
         },
@@ -281,6 +292,11 @@ def _clear_request_preferences(preferences):
     for field in REQUEST_SCOPED_FIELDS:
         if field in LIST_PREFERENCE_FIELDS:
             preferences[field] = []
+        elif field in STRUCTURED_PREFERENCE_FIELDS:
+            preferences[field] = {
+                "strict": False,
+                "exclude": [],
+            }
         else:
             preferences[field] = None
 
@@ -920,7 +936,44 @@ def update_conversation_context(
         if not _has_value(new_value):
             continue
 
-        if field in LIST_PREFERENCE_FIELDS:
+        if field in STRUCTURED_PREFERENCE_FIELDS:
+            if not isinstance(new_value, dict):
+                continue
+
+            new_exclusions = _unique_list(
+                new_value.get("exclude", [])
+            )
+            new_strict = (
+                new_value.get("strict") is True
+                and bool(new_exclusions)
+            )
+
+            if new_strict:
+                old_safety = preferences.get(field, {})
+                old_exclusions = (
+                    _unique_list(old_safety.get("exclude", []))
+                    if isinstance(old_safety, dict)
+                    else []
+                )
+
+                exclusions = (
+                    new_exclusions
+                    if correction or is_new_request
+                    else _merge_list(old_exclusions, new_exclusions)
+                )
+
+                preferences[field] = {
+                    "strict": bool(exclusions),
+                    "exclude": exclusions,
+                }
+
+            elif correction or is_new_request:
+                preferences[field] = {
+                    "strict": False,
+                    "exclude": [],
+                }
+
+        elif field in LIST_PREFERENCE_FIELDS:
 
             if correction or is_new_request:
                 preferences[field] = _unique_list(new_value)

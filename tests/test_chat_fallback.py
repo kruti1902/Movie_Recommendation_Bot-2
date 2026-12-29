@@ -512,6 +512,42 @@ def test_watch_provider_request_detection():
         assert chat._is_watch_provider_request(question), question
 
 
+
+@pytest.mark.parametrize(
+    ("question", "expected_title", "expected_year"),
+    [
+        (
+            "Where can I watch Dangal in India? Is it available on Netflix or Amazon Prime Video?",
+            "Dangal",
+            None,
+        ),
+        (
+            "Where can I watch Dangal (2016) in India?",
+            "Dangal",
+            2016,
+        ),
+        (
+            "Where to watch Drishyam 2 (2022)?",
+            "Drishyam 2",
+            2022,
+        ),
+        (
+            "Where can I watch The Dark Knight?",
+            "The Dark Knight",
+            None,
+        ),
+    ],
+)
+def test_extract_watch_provider_movie_details(
+    question,
+    expected_title,
+    expected_year,
+):
+    assert chat._extract_watch_provider_movie_details(question) == (
+        expected_title,
+        expected_year,
+    )
+
 def test_watch_providers_formats_all_categories(monkeypatch):
     import json
 
@@ -579,14 +615,64 @@ def test_watch_providers_formats_all_categories(monkeypatch):
 
 
 def test_watch_providers_without_tmdb_id(monkeypatch):
-    def unexpected_call(*args, **kwargs):
-        pytest.fail("Watchmode must not be called without a TMDB ID.")
+    import json
 
-    monkeypatch.setattr(chat, "urlopen", unexpected_call)
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
 
-    result = chat._get_movie_watch_providers({"title": "Dangal"})
+    responses = [
+        {
+            "title_results": [{
+                "id": 123,
+                "name": "Dangal",
+                "type": "movie",
+                "year": 2016,
+            }]
+        },
+        [
+            {
+                "name": "Netflix",
+                "type": "sub",
+                "region": "IN",
+                "web_url": "https://www.netflix.com/title/123",
+            }
+        ],
+    ]
 
-    assert "TMDB movie ID" in result
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.data).encode("utf-8")
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(chat, "urlopen", fake_urlopen)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "year": 2016,
+    })
+
+    assert "Dangal" in result
+    assert "Netflix" in result
+    assert "Watchmode" in result
+    assert len(calls) == 2
+    assert "search_field=name" in calls[0].full_url
+    assert "search_value=Dangal" in calls[0].full_url
+    assert "types=movie" in calls[0].full_url
+    assert "title/123/sources/" in calls[1].full_url
+    assert "regions=IN" in calls[1].full_url
 
 
 def test_watch_providers_without_api_key(monkeypatch):

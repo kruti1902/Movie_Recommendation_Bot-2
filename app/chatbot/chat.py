@@ -190,64 +190,106 @@ MOVIE_DETAILS_PATTERNS = (
 
 
 def _is_watch_provider_request(user_message):
-    """Detect questions about where a movie can be streamed or watched."""
+    """Detect direct streaming availability questions for a single movie."""
 
     if not isinstance(user_message, str):
         return False
 
-    patterns = (
-        r"\bwhere\s+can\s+i\s+watch\b",
-        r"\bwhere\s+to\s+watch\b",
-        r"\bwhere\s+is\s+it\s+streaming\b",
-        r"\bwhich\s+(?:ott|streaming)\s+platform\b",
-        r"\b(?:available|streaming)\s+on\s+(?:netflix|prime|amazon|hotstar|disney|jio|zee5)\b",
-        r"\b(?:ott|streaming)\s+availability\b",
-        r"\bwhich\s+platform\s+(?:has|streams|offers)\b",
+    message = user_message.lower().strip()
+
+    # Recommendation requests must remain in the existing recommendation flow.
+    if re.match(
+        r"^(?:(?:please|can you|could you|would you)\s+)?"
+        r"(?:recommend|suggest)\b",
+        message,
+    ):
+        return False
+
+    # Group streaming requests belong to the recommendation flow.
+    if re.search(r"\b(them|these|those|each of them)\b", message):
+        return False
+
+    streaming_terms = (
+        "watch", "stream", "streaming", "ott",
+        "netflix", "prime video", "amazon prime",
+        "hotstar", "disney+", "jio cinema", "zee5",
     )
 
-    return any(
-        re.search(pattern, user_message, flags=re.IGNORECASE)
-        for pattern in patterns
+    availability_terms = (
+        "where", "which", "what", "available",
+        "availability", "can i", "can we",
+        "tell me", "show me", "find", "platform",
+        "provider",
     )
 
+    return (
+        any(term in message for term in streaming_terms)
+        and any(term in message for term in availability_terms)
+    )
 
 
 def _extract_watch_provider_movie_details(user_message):
-    """Extract a movie title and optional release year from an OTT question."""
+    """Extract a single movie title and optional release year from an OTT question."""
 
     if not isinstance(user_message, str):
         return None, None
 
+    message = user_message.strip()
+
     patterns = (
-        r"^where\s+can\s+i\s+watch\s+(.+?)\s*[?.!]*$",
-        r"^where\s+to\s+watch\s+(.+?)\s*[?.!]*$",
-        r"^which\s+(?:ott|streaming)\s+platform\s+(?:has|streams|offers)\s+(.+?)\s*[?.!]*$",
-        r"^is\s+(.+?)\s+available\s+on\s+(?:netflix|prime|amazon|hotstar|disney|jio|zee5)\s*[?.!]*$",
+        r'^(?:can\s+(?:i|we)\s+)?(?:watch|stream)\s+(.+)$',
+        r'^(?:where\s+can\s+(?:i|we)\s+)?(?:watch|stream)\s+(.+)$',
+        r'^where\s+to\s+(?:watch|stream)\s+(.+)$',
+        r'^(?:is|can)\s+(.+?)\s+(?:available|streaming)\s+on\b.*$',
+        r'^where\s+is\s+(.+?)\s+streaming\b.*$',
+        r'^(?:check|find|tell|show)\s+(?:me\s+)?(?:where\s+to\s+watch|where\s+to\s+stream)\s+(.+)$',
+        r'^(?:check|find|tell|show)\s+(?:me\s+)?(?:the\s+)?(?:ott|streaming)\s+(?:availability\s+)?for\s+(.+)$',
     )
 
+    candidate = None
+
     for pattern in patterns:
-        match = re.match(pattern, user_message.strip(), flags=re.IGNORECASE)
-        if not match:
-            continue
+        match = re.match(pattern, message, flags=re.IGNORECASE)
+        if match:
+            candidate = match.group(1).strip()
+            break
 
-        candidate = match.group(1).strip().strip("\"'")
+    if not candidate:
+        return None, None
 
-        year_match = re.search(
-            r"[\(\[\{]?\s*((?:18|19|20)\d{2})\s*[\)\]\}]?\s*$",
-            candidate,
-        )
+    candidate = candidate.split("?", 1)[0]
 
-        year = int(year_match.group(1)) if year_match else None
+    candidate = re.split(
+        r'\s+(?:in|for)\s+(?:india|the\s+uk|uk|usa|us|united states)\b',
+        candidate,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
 
-        if year_match:
-            candidate = candidate[:year_match.start()]
+    candidate = re.split(
+        r'\s+(?:on|from)\s+(?:netflix|prime video|amazon prime|amazon|hotstar|disney\+?|jio cinema|zee5)\b',
+        candidate,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0]
 
-        title = candidate.strip(" \t-–—()[]{}.,!?\"'")
+    candidate = candidate.strip(" \t-–—.,!?")
 
-        if title:
-            return title, year
+    year_match = re.search(
+        r'\s*[\(\[\{]?\s*((?:18|19|20)\d{2})\s*[\)\]\}]?\s*$',
+        candidate,
+    )
 
-    return None, None
+    year = int(year_match.group(1)) if year_match else None
+
+    if year_match:
+        candidate = candidate[:year_match.start()]
+
+    title = candidate.strip(" \t-–—()[]{}.,!?\"'")
+
+    return (title, year) if title else (None, None)
+
+
 
 def _is_trailer_request(user_message):
     """Detect requests for movie trailers or teasers."""
@@ -1047,20 +1089,18 @@ def _get_movie_watch_providers(movie):
     if not isinstance(movie, dict):
         return "I couldn't identify the movie record."
 
-    tmdb_id = movie.get("tmdb_id")
-
-    if not tmdb_id:
-        return (
-            "I don't have a TMDB movie ID for this title, "
-            "so I can't verify its streaming availability."
-        )
-
     api_key = getattr(settings, "WATCHMODE_API_KEY", "")
     if not api_key:
         return "Streaming availability lookup is not configured yet."
 
     region = getattr(settings, "WATCH_PROVIDER_REGION", "IN")
-    title = movie.get("title") or movie.get("original_title") or "This movie"
+    title = movie.get("title") or movie.get("original_title")
+
+    if not isinstance(title, str) or not title.strip():
+        return "I couldn't identify the movie title."
+
+    title = title.strip()
+    tmdb_id = movie.get("tmdb_id")
 
     expected_year = movie.get("year")
     if not expected_year:
@@ -1085,22 +1125,35 @@ def _get_movie_watch_providers(movie):
         with urlopen(request, timeout=12) as response:
             return json.loads(response.read().decode("utf-8"))
 
+    def normalize_title(value):
+        if not isinstance(value, str):
+            return ""
+        return re.sub(r"[^a-z0-9]", "", value.casefold())
+
     try:
-        search_result = watchmode_get(
-            "search/",
-            {
+        if tmdb_id:
+            search_params = {
                 "search_field": "tmdb_movie_id",
                 "search_value": str(tmdb_id),
-            },
-        )
+            }
+        else:
+            search_params = {
+                "search_field": "name",
+                "search_value": title,
+                "types": "movie",
+            }
+
+        search_result = watchmode_get("search/", search_params)
 
         if not isinstance(search_result, dict):
             return "I couldn't verify streaming availability right now."
 
         candidates = search_result.get("title_results", [])
+        if not isinstance(candidates, list):
+            candidates = []
 
-        matched_title = next(
-            (
+        if tmdb_id:
+            matches = [
                 item for item in candidates
                 if isinstance(item, dict)
                 and str(item.get("tmdb_id")) == str(tmdb_id)
@@ -1108,21 +1161,41 @@ def _get_movie_watch_providers(movie):
                 and item.get("type") == "movie"
                 and (
                     not expected_year
-                    or not item.get("year")
-                    or str(item.get("year")) == str(expected_year)
+                    or str(item.get("year") or "") == str(expected_year)
                 )
-            ),
-            None,
-        )
+            ]
+        else:
+            normalized_title = normalize_title(title)
 
-        if not matched_title:
+            matches = [
+                item for item in candidates
+                if isinstance(item, dict)
+                and item.get("type") == "movie"
+                and normalize_title(
+                    item.get("name") or item.get("title")
+                ) == normalized_title
+                and (
+                    not expected_year
+                    or str(item.get("year") or "") == str(expected_year)
+                )
+            ]
+
+        # Never choose arbitrarily between multiple exact matches.
+        if len(matches) != 1:
+            if len(matches) > 1:
+                return (
+                    f"I found multiple possible Watchmode matches for "
+                    f"**{title}**. Please provide the release year so I "
+                    "can verify the correct movie."
+                )
+
             return (
                 f"I couldn't find a verified Watchmode match for "
                 f"**{title}** ({expected_year or 'year unknown'}). "
                 "I don't want to guess its streaming platforms."
             )
 
-        watchmode_id = matched_title.get("id")
+        watchmode_id = matches[0].get("id")
 
         if not watchmode_id:
             return f"I couldn't verify streaming information for **{title}**."
@@ -1214,6 +1287,7 @@ def _get_movie_watch_providers(movie):
     )
 
     return "\n".join(lines)
+
 
 
 def _get_movie_trailers(movie):
@@ -2311,12 +2385,10 @@ def process_chat_message(
                                 )
                             assistant_response = "\n".join(lines)
                         else:
-                            assistant_response = (
-                                f"I couldn't find **{movie_title}**"
-                                + (f" ({movie_year})" if movie_year else "")
-                                + " in the movie database, so I can't verify its "
-                                "streaming availability."
-                            )
+                            assistant_response = _get_movie_watch_providers({
+                                "title": movie_title,
+                                "year": movie_year,
+                            })
                     else:
                         assistant_response = _format_movie_details_response(
                             movie_result,

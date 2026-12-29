@@ -21,6 +21,18 @@ from app.emotion.emotion_taxonomy import (
 logger = logging.getLogger(__name__)
 
 
+CONTENT_SAFETY_CATEGORIES = {
+    "violence",
+    "abuse",
+    "sexual_violence",
+    "self_harm",
+    "substance_use",
+    "death_and_grief",
+    "medical_distress",
+    "psychological_distress",
+}
+
+
 # ============================================================
 # 1. DEFAULT EXTRACTION RESULT
 # ============================================================
@@ -44,6 +56,10 @@ def get_default_extraction() -> Dict[str, Any]:
         "duration_preference": None,
         "release_year": None,
         "avoid": [],
+        "content_safety": {
+            "strict": False,
+            "exclude": [],
+        },
         "movie_title_query": None,
         "movie_titles": [],
         "confidence": 0.0,
@@ -236,6 +252,170 @@ emotion_direction: "ESCAPE"
 
 Do not assume that the user currently feels an emotion
 just because they request a movie about that emotion.
+
+============================================================
+IMPORTANT: BROAD NATURAL-LANGUAGE EMOTION UNDERSTANDING
+============================================================
+
+Understand the user's actual meaning across languages, informal
+expressions, incomplete sentences, spelling variations, and
+conversational styles. Do not depend only on predefined examples.
+
+1. VAGUE OR UNCLEAR CURRENT MOOD
+
+Examples:
+- My mood is bad.
+- Mood kharab hai.
+- Aaj mood off hai.
+- I am not feeling good.
+- Feeling low.
+- Mann nahi lag raha.
+- Kuch achha nahi lag raha.
+- Having a rough day.
+- Aaj ka din kharab tha.
+- Dil nahi lag raha.
+- Feeling weird.
+- I don't know what I am feeling.
+
+Rules:
+- These expressions do not identify a specific emotion by themselves.
+- Do not automatically classify them as sadness, anxiety, anger,
+  or any other specific emotion.
+- Keep current_emotion null and current_emotions empty unless
+  the user clearly identifies a current emotion.
+- Extract the desired movie experience separately.
+
+2. EXPLICIT CURRENT EMOTIONS
+
+Examples:
+- I am sad.
+- I feel lonely.
+- I am anxious.
+- I am angry.
+- I feel frustrated.
+- I am stressed.
+- I am scared.
+- I feel guilty.
+- I am disappointed.
+- I feel nostalgic.
+- I am excited.
+- I am happy.
+- Main dukhi hoon.
+- Mujhe gussa aa raha hai.
+- Main pareshan hoon.
+- Mujhe akelapan feel ho raha hai.
+- Main bahut khush hoon.
+
+Rules:
+- Identify emotions explicitly expressed by the user.
+- Support multiple emotions when clearly stated.
+- Do not replace an explicit emotion with a guessed emotion.
+
+3. DESIRED MOVIE EXPERIENCES
+
+Examples:
+- Make me feel better.
+- Cheer me up.
+- Kuch light dikhao.
+- Kuch funny suggest karo.
+- I want something peaceful.
+- I need comfort.
+- Something wholesome.
+- I want to laugh.
+- I want to cry.
+- Make me emotional.
+- Give me hope.
+- I want something inspiring.
+- Kuch feel-good dikhao.
+- Dil khush karne wali movie.
+- Aisi movie jo stress bhula de.
+- Kuch relaxing chahiye.
+- Kuch heart-touching dikhao.
+
+Rules:
+- Identify the requested emotional experience.
+- Never treat a desired experience as proof of current emotion.
+- Use only supported taxonomy values.
+
+4. MIXED AND MULTIPLE EMOTIONS
+
+Examples:
+- I am happy but also nervous.
+- I feel sad but want something funny.
+- I am angry and need something peaceful.
+- I am excited but emotionally exhausted.
+- I feel lonely but want a romantic movie.
+- Main khush bhi hoon aur thoda sad bhi.
+- Mood off hai but comedy dekhni hai.
+- I want something emotional but with a happy ending.
+
+Rules:
+- Preserve all clearly expressed current emotions.
+- Keep current emotions separate from desired emotions.
+- Identify whether the user wants to maintain, change,
+  intensify, explore, or escape an emotional state.
+- Do not force one emotion when multiple are expressed.
+
+5. NEUTRAL, CURIOUS, AND EXPLORATORY REQUESTS
+
+Examples:
+- Surprise me.
+- Show me something interesting.
+- I am bored.
+- Kuch alag dikhao.
+- I want to explore something new.
+- Recommend something unpredictable.
+- Give me a movie I won't forget.
+- Something thought-provoking.
+- I just want to watch a good movie.
+
+Rules:
+- Do not invent a negative current emotion.
+- Identify curiosity, exploration, or boredom only when supported.
+- Ask for clarification only when essential information is unclear.
+
+6. LANGUAGE AND EXPRESSION FLEXIBILITY
+
+Understand:
+- English
+- Hindi
+- Hinglish
+- Hindi written in Latin script
+- Informal conversational language
+- Common spelling and grammatical mistakes
+- Short phrases and incomplete sentences
+- Code-switching between languages
+
+Examples:
+- Koi mast movie batao.
+- Mood fresh karna hai.
+- Thoda dimag ghumane wali movie.
+- Rula dene wali film.
+- Kuch halka phulka.
+- Timepass ke liye movie.
+- Kuch zabardast thriller.
+- Mann halka karna hai.
+- Koi achhi si movie suggest karo.
+
+Understand intended meaning rather than relying on exact keywords.
+
+7. GENERAL EXTRACTION RULES
+
+- Extract only preferences supported by the user's message
+  or relevant conversation context.
+- Never convert an ambiguous phrase into a specific emotion
+  without sufficient evidence.
+- Never confuse genre, mood, story preference, current emotion,
+  and desired experience.
+- Do not assume every movie request is emotion-based.
+- Do not assume every negative phrase means sadness.
+- Do not assume every happy-movie request means the user is sad.
+- Do not invent preferences to fill empty extraction fields.
+- Use null or empty lists when information is not provided.
+- Ask one concise clarification question when ambiguity
+  materially affects the recommendation.
+- Understand the complete query, not isolated keywords.
+
 
 ============================================================
 B. EMOTIONAL EXPERIENCE UNDERSTANDING
@@ -524,6 +704,10 @@ Return exactly this structure:
     "duration_preference": null,
     "release_year": null,
     "avoid": [],
+    "content_safety": {{
+        "strict": false,
+        "exclude": []
+    }},
     "movie_title_query": null,
     "movie_titles": [],
     "confidence": 0.0,
@@ -940,9 +1124,43 @@ def validate_extraction(
         normalized_avoid.append(exclusion)
 
     result["avoid"] = normalized_avoid
-    
-    
-    
+
+
+    # CONTENT SAFETY PREFERENCES
+    safety = result.get("content_safety")
+
+    if not isinstance(safety, dict):
+        safety = {}
+
+    raw_categories = safety.get("exclude")
+    requested_categories = clean_string_list(raw_categories)
+
+    normalized_categories = [
+        category.lower().strip()
+        for category in requested_categories
+    ]
+
+    has_unsupported_category = any(
+        category not in CONTENT_SAFETY_CATEGORIES
+        for category in normalized_categories
+    )
+
+    valid_categories = [
+        category
+        for category in normalized_categories
+        if category in CONTENT_SAFETY_CATEGORIES
+    ]
+
+    strict_value = parse_boolean(safety.get("strict"))
+
+    result["content_safety"] = {
+        "strict": (
+            strict_value is True
+            and bool(valid_categories)
+            and not has_unsupported_category
+        ),
+        "exclude": list(dict.fromkeys(valid_categories)),
+    }
 
     # LANGUAGE
     language = normalize_string(
@@ -1203,7 +1421,9 @@ def extract_emotion_locally(
         ),
         (
             r"\b(playful|lighthearted|light-hearted|"
-            r"fun and light|makes? me laugh|good laugh)\b",
+            r"fun and light|makes? me laugh|good laugh|"
+            r"funny|humorous|hasne wali|hasi mazak|"
+            r"majedaar|mazedaar)\b",
             ("playful",),
         ),
         (
@@ -1373,7 +1593,9 @@ def extract_emotion_locally(
 
     story_rules = {
         "lighthearted": (
-            r"\b(lighthearted|light-hearted|light hearted)\b"
+            r"\b(lighthearted|light-hearted|light hearted|"
+            r"kuch light|light movie|light film|"
+            r"light si movie|light si film)\b"
         ),
         "realistic": r"\b(realistic|grounded|relatable)\b",
         "emotionally_deep": (
@@ -1462,6 +1684,73 @@ def extract_emotion_locally(
 
             result["ending_preference"] = ending
             break
+
+    # EXPLICIT CONTENT-SAFETY PREFERENCES
+    content_safety_patterns = {
+        "violence": r"\b(violence|violent|fighting|bloodshed)\b",
+        "abuse": r"\b(abuse|abusive|domestic abuse|child abuse)\b",
+        "sexual_violence": (
+            r"\b(sexual violence|sexual assault|rape)\b"
+        ),
+        "self_harm": r"\b(self[- ]harm|self[- ]harming)\b",
+        "substance_use": (
+            r"\b(drug abuse|substance abuse|drug use|alcohol abuse)\b"
+        ),
+        "death_and_grief": (
+            r"\b(death|dying|grief|bereavement|loss of a loved one)\b"
+        ),
+        "medical_distress": (
+            r"\b(serious illness|terminal illness|medical trauma)\b"
+        ),
+        "psychological_distress": (
+            r"\b(psychological distress|panic attacks|"
+            r"severe anxiety|traumatic experiences)\b"
+        ),
+    }
+
+    excluded_categories = []
+
+    for category, pattern in content_safety_patterns.items():
+        if _is_negated_preference(message, pattern):
+            # Do not interpret double-negation as an exclusion.
+            double_negation_pattern = (
+                r"\b(?:don't|do not|doesn't|does not)\s+"
+                r"(?:want|wish)\s+to\s+"
+                r"(?:avoid|exclude|stay away from)\b"
+                r"[^.!?;]{0,50}?\b(?:"
+                + pattern
+                + r")\b"
+            )
+
+            if re.search(
+                double_negation_pattern,
+                message,
+                re.IGNORECASE,
+            ):
+                continue
+
+            rejected_opposite_pattern = (
+                r"\b(?:don't|do not|doesn't|does not)\s+"
+                r"want\b[^.!?;]{0,50}?\bwithout\b"
+                r"[^.!?;]{0,50}?\b(?:"
+                + pattern
+                + r")\b"
+            )
+
+            if re.search(
+                rejected_opposite_pattern,
+                message,
+                re.IGNORECASE,
+            ):
+                continue
+
+            excluded_categories.append(category)
+
+    if excluded_categories:
+        result["content_safety"] = {
+            "strict": True,
+            "exclude": excluded_categories,
+        }
 
     # AVOID PREFERENCES
 
@@ -1757,7 +2046,17 @@ def extract_emotion_locally(
     ):
         result["intent"] = "genre_based_recommendation"
 
-    elif result["desired_experiences"] or desired:
+    elif (
+        result["desired_experiences"]
+        or desired
+        or (
+            "lighthearted" in result["story_preferences"]
+            and re.search(
+                r"\b(show|dikhao|batao|suggest|recommend|movie|film)\b",
+                message,
+            )
+        )
+    ):
         result["intent"] = "emotion_based_recommendation"
 
     elif result["story_preferences"]:
@@ -1795,12 +2094,46 @@ def _merge_explicit_local_constraints(
     gemini_result: Dict[str, Any],
     local_result: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """Supplement Gemini output with explicit, locally detected filters."""
+    """Supplement Gemini output with explicit, locally detected constraints."""
 
     merged = dict(gemini_result)
 
+    # Preserve explicit local recommendation intent when Gemini
+    # incorrectly classifies a clear movie request as general conversation.
+    recommendation_intents = {
+        "genre_based_recommendation",
+        "emotion_based_recommendation",
+        "story_based_recommendation",
+        "mixed_emotion_recommendation",
+        "movie_search",
+    }
+
+    local_intent = local_result.get("intent")
+    has_local_recommendation_signal = any([
+        bool(local_result.get("genres")),
+        bool(local_result.get("desired_emotions")),
+        bool(local_result.get("desired_experiences")),
+        bool(local_result.get("story_preferences")),
+        bool(local_result.get("movie_title_query")),
+        bool(local_result.get("movie_titles")),
+    ])
+
+    if (
+        merged.get("intent") == "general_conversation"
+        and local_intent in recommendation_intents
+        and has_local_recommendation_signal
+    ):
+        merged["intent"] = local_intent
+
     # Merge explicit list constraints without removing Gemini values.
-    for field in ("genres", "story_preferences", "avoid"):
+    for field in (
+        "genres",
+        "story_preferences",
+        "avoid",
+        "current_emotions",
+        "desired_emotions",
+        "desired_experiences",
+    ):
         combined = (
             clean_string_list(merged.get(field))
             + clean_string_list(local_result.get(field))
@@ -1811,12 +2144,18 @@ def _merge_explicit_local_constraints(
     if local_result.get("language") not in (None, ""):
         merged["language"] = local_result["language"]
 
-    # Fill other missing scalar constraints only.
+    # Fill missing scalar constraints without overwriting Gemini values.
     for field in (
         "release_year",
         "duration_preference",
+        "target_emotion",
+        "emotion_direction",
+        "intensity",
     ):
-        if merged.get(field) in (None, "") and local_result.get(field) not in (None, ""):
+        if (
+            merged.get(field) in (None, "")
+            and local_result.get(field) not in (None, "")
+        ):
             merged[field] = local_result[field]
 
     # "any" is the default, not an explicit ending preference.
@@ -1825,6 +2164,29 @@ def _merge_explicit_local_constraints(
         and local_result.get("ending_preference") not in (None, "", "any")
     ):
         merged["ending_preference"] = local_result["ending_preference"]
+
+    # Merge explicit content-safety preferences.
+    gemini_safety = merged.get("content_safety")
+    local_safety = local_result.get("content_safety")
+
+    if not isinstance(gemini_safety, dict):
+        gemini_safety = {}
+
+    if not isinstance(local_safety, dict):
+        local_safety = {}
+
+    combined_exclusions = (
+        clean_string_list(gemini_safety.get("exclude"))
+        + clean_string_list(local_safety.get("exclude"))
+    )
+
+    merged["content_safety"] = {
+        "strict": (
+            parse_boolean(gemini_safety.get("strict")) is True
+            or parse_boolean(local_safety.get("strict")) is True
+        ),
+        "exclude": clean_string_list(combined_exclusions),
+    }
 
     return validate_extraction(merged)
 

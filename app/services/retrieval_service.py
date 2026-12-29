@@ -11,12 +11,15 @@ import logging
 import re
 import unicodedata
 import time
+from copy import deepcopy
+from datetime import datetime
 
 from sqlalchemy import or_, text
 
 from app.db import get_db
 from app.models import Movie
 from app.services.embedding_service import generate_query_embedding
+from app.services.content_safety_service import validate_category_metadata
 from app.ml.hybrid_recommender import HybridMovieRecommender
 from app.ml.index_manager import get_hybrid_recommender
 
@@ -267,6 +270,90 @@ def _merge_json_values(first, second):
     return first
 
 
+
+def merge_content_safety_metadata(first, second):
+    """Merge safety reviews conservatively, preserving review history."""
+
+    if not isinstance(first, dict) and not isinstance(second, dict):
+        return None
+
+    first = first if isinstance(first, dict) else {}
+    second = second if isinstance(second, dict) else {}
+
+    merged = {}
+
+    categories = {
+        category
+        for category in set(first) | set(second)
+        if isinstance(category, str)
+        and not validate_category_metadata(category, {"status": "unknown"})
+    }
+
+    for category in sorted(categories):
+        entries = []
+
+        for metadata in (first.get(category), second.get(category)):
+            if (
+                isinstance(metadata, dict)
+                and not validate_category_metadata(category, metadata)
+            ):
+                entries.append(deepcopy(metadata))
+
+        history = []
+
+        for entry in entries:
+            for record in entry.get("history", []):
+                clean_record = {
+                    key: deepcopy(value)
+                    for key, value in record.items()
+                    if key != "history"
+                }
+                if clean_record not in history:
+                    history.append(clean_record)
+
+        reviews = [
+            {
+                key: deepcopy(value)
+                for key, value in entry.items()
+                if key not in {"history"}
+            }
+            for entry in entries
+            if entry.get("status") in {"present", "reviewed_absent"}
+        ]
+
+        statuses = {review["status"] for review in reviews}
+
+        if len(statuses) > 1:
+            for review in reviews:
+                if review not in history:
+                    history.append(review)
+
+            result = {"status": "unknown"}
+
+        elif reviews:
+            reviews.sort(
+                key=lambda review: datetime.fromisoformat(
+                    review["reviewed_at"].replace("Z", "+00:00")
+                ),
+                reverse=True,
+            )
+
+            result = reviews[0]
+
+            for older_review in reviews[1:]:
+                if older_review not in history:
+                    history.append(older_review)
+
+        else:
+            result = {"status": "unknown"}
+
+        if history:
+            result["history"] = history
+
+        merged[category] = result
+
+    return merged
+
 def merge_movie_metadata(first, second):
     """Merge descriptive metadata while preserving the first record."""
 
@@ -300,6 +387,14 @@ def merge_movie_metadata(first, second):
             merged[field] = first_value
         elif second_value is not None and second_value != "":
             merged[field] = second_value
+
+    safety_metadata = merge_content_safety_metadata(
+        get_movie_value(first, "content_safety_metadata"),
+        get_movie_value(second, "content_safety_metadata"),
+    )
+
+    if safety_metadata is not None:
+        merged["content_safety_metadata"] = safety_metadata
 
     if isinstance(first, dict):
         result = dict(first)
@@ -595,10 +690,6 @@ def retrieve_movies_by_metadata(
         metadata_fields = (
             "genres",
             "keywords",
-            "primary_emotions",
-            "secondary_emotions",
-            "emotional_experiences",
-            "mood_tags",
             "themes",
             "streaming_providers",
         )

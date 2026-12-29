@@ -324,3 +324,50 @@ def test_explicit_movie_recommendation_still_triggers_recommendation(
         "genre_based_recommendation",
         "mood_transformation",
     )
+
+
+def test_general_conversation_intent_overrides_inherited_emotion_request_type():
+    result = query_parser.determine_request_type(
+        intent="general_conversation",
+        classification={"request_type": "emotion_based"},
+        extracted_data={
+            "desired_emotions": ["happiness"],
+            "desired_experiences": ["comforting"],
+        },
+    )
+
+    assert result == "general"
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Suggest 5 lighthearted comedy movies",
+        "Suggest 5 light-hearted comedy movies",
+    ],
+)
+def test_lighthearted_comedy_detects_canonical_story_preference(
+    local_extraction, query
+):
+    result = query_parser.parse_user_query(query)
+
+    assert result["story_preferences"] == ["light_hearted"]
+
+
+def test_dark_comedy_detects_story_preference(local_extraction):
+    result = query_parser.parse_user_query(
+        "Suggest 5 dark comedy movies"
+    )
+
+    assert "dark_comedy" in result["story_preferences"]
+
+
+def test_feel_good_comedy_does_not_force_lighthearted_story_preference(
+    local_extraction,
+):
+    result = query_parser.parse_user_query(
+        "Suggest 5 feel-good comedy movies"
+    )
+
+    assert result["story_preferences"] == []
+    assert "feel_good" in result["desired_experiences"]

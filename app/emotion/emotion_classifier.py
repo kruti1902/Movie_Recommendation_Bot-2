@@ -69,6 +69,11 @@ def classify_request_type(
     This separates movie searches from emotional requests.
     """
 
+    # Explicit general conversation must not become a recommendation
+    # merely because inherited emotional preferences are present.
+    if intent == "general_conversation":
+        return "general"
+
     # Keep general database searches separate from title lookups.
     if intent == "movie_search":
         return "movie_search"

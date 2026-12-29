@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from app.services.ranking_service import (
     calculate_movie_score,
     diversify_ranked_movies,
+    has_severe_negative_content,
     rank_movies,
 )
 
@@ -883,3 +884,313 @@ def test_match_request_does_not_apply_bittersweet_mood_change_penalty():
     )["component_scores"]["experience"]
 
     assert bittersweet_score == normal_score
+
+
+def test_mood_change_caps_score_without_emotional_evidence():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    movie = make_movie(
+        "Unknown Story",
+        experiences=[],
+        primary=[],
+        secondary=[],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.30
+
+
+def test_mood_change_caps_score_with_experience_only():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    movie = make_movie(
+        "Experience Only",
+        experiences=["comforting"],
+        primary=[],
+        secondary=[],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.45
+
+
+def test_mood_change_caps_score_with_emotion_only():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    movie = make_movie(
+        "Emotion Only",
+        experiences=[],
+        primary=["peace"],
+        secondary=[],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.45
+
+
+def test_mood_change_does_not_cap_score_with_both_evidence_types():
+    query = {
+        "emotion_direction": "CHANGE",
+        "desired_experiences": ["comforting"],
+        "desired_emotions": ["peace"],
+    }
+
+    movie = make_movie(
+        "Comforting Story",
+        experiences=["comforting"],
+        primary=["peace"],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] > 0.45
+
+
+def test_severe_negative_detector_normalizes_underscores():
+    movie = SimpleNamespace(
+        keywords=["sexual_assault"],
+        overview="",
+        storyline="",
+    )
+
+    assert has_severe_negative_content(movie) is True
+
+
+def test_severe_negative_detector_checks_themes():
+    movie = SimpleNamespace(
+        keywords=[],
+        overview="A family story.",
+        storyline="",
+        themes=["child abuse"],
+    )
+
+    assert has_severe_negative_content(movie) is True
+
+
+def test_severe_negative_detector_avoids_partial_word_matches():
+    movie = SimpleNamespace(
+        keywords=["unhappiness"],
+        overview="A story about everyday life.",
+        storyline="",
+    )
+
+    assert has_severe_negative_content(movie) is False
+
+
+def test_explore_positive_request_excludes_severe_negative_content():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    good = make_movie(
+        "Uplifting Story",
+        ["feel_good", "comforting"],
+        ["happiness", "peace"],
+    )
+
+    disturbing = make_movie(
+        "Happiness",
+        ["feel_good"],
+        ["happiness"],
+    )
+    disturbing.keywords = ["pedophilia", "rape", "stalker"]
+
+    ranked = rank_movies(
+        [disturbing, good],
+        parsed_query=query,
+        top_k=5,
+    )
+
+    titles = [item["movie"].title for item in ranked]
+
+    assert "Happiness" not in titles
+    assert "Uplifting Story" in titles
+
+
+def test_positive_explore_caps_score_without_emotional_evidence():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    movie = make_movie(
+        "Unknown Feel-Good Story",
+        experiences=[],
+        primary=[],
+        secondary=[],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.30
+
+
+def test_positive_explore_caps_score_with_experience_only():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    movie = make_movie(
+        "Experience Only",
+        experiences=["feel_good"],
+        primary=[],
+        secondary=[],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] == 0.45
+
+
+def test_positive_explore_does_not_cap_score_with_both_evidence_types():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    movie = make_movie(
+        "Verified Feel-Good Story",
+        experiences=["feel_good"],
+        primary=["happiness", "peace"],
+    )
+
+    result = calculate_movie_score(movie, query)
+
+    assert result["final_score"] > 0.45
+
+
+def test_positive_explore_excludes_unrelated_emotional_metadata():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    good = make_movie(
+        "Uplifting Story",
+        experiences=["feel_good"],
+        primary=["happiness"],
+    )
+
+    unrelated = make_movie(
+        "Sad Drama",
+        experiences=["heartbreaking"],
+        primary=["sadness"],
+    )
+
+    ranked = rank_movies(
+        [unrelated, good],
+        parsed_query=query,
+        top_k=5,
+    )
+
+    titles = [item["movie"].title for item in ranked]
+
+    assert "Uplifting Story" in titles
+    assert "Sad Drama" not in titles
+
+
+def test_positive_explore_keeps_untagged_movies_as_fallback():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    untagged = make_movie(
+        "Unknown Story",
+        experiences=[],
+        primary=[],
+        secondary=[],
+    )
+
+    ranked = rank_movies(
+        [untagged],
+        parsed_query=query,
+        top_k=5,
+    )
+
+    assert [item["movie"].title for item in ranked] == [
+        "Unknown Story"
+    ]
+
+
+def test_positive_feel_good_explore_applies_stronger_bittersweet_penalty():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["feel_good"],
+        "desired_emotions": ["happiness", "peace"],
+    }
+
+    normal = make_movie(
+        "Feel Good Story",
+        ["feel_good"],
+        ["happiness", "peace"],
+    )
+
+    bittersweet = make_movie(
+        "Bittersweet Feel Good Story",
+        ["feel_good", "bittersweet"],
+        ["happiness", "peace"],
+    )
+
+    normal_score = calculate_movie_score(
+        normal, query
+    )["component_scores"]["experience"]
+
+    bittersweet_score = calculate_movie_score(
+        bittersweet, query
+    )["component_scores"]["experience"]
+
+    assert bittersweet_score == normal_score - 0.20
+
+
+def test_positive_non_feel_good_explore_keeps_existing_bittersweet_penalty():
+    query = {
+        "emotion_direction": "EXPLORE",
+        "desired_experiences": ["healing"],
+        "desired_emotions": ["peace"],
+    }
+
+    normal = make_movie(
+        "Healing Story",
+        ["healing"],
+        ["peace"],
+    )
+
+    bittersweet = make_movie(
+        "Bittersweet Healing Story",
+        ["healing", "bittersweet"],
+        ["peace"],
+    )
+
+    normal_score = calculate_movie_score(
+        normal, query
+    )["component_scores"]["experience"]
+
+    bittersweet_score = calculate_movie_score(
+        bittersweet, query
+    )["component_scores"]["experience"]
+
+    assert bittersweet_score == normal_score - 0.10

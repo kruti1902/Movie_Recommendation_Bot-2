@@ -270,9 +270,12 @@ STRONG_CONFLICT_EXPERIENCES = {
 
 
 def is_positive_mood_change_request(preferences):
-    """Identify positive experiences in explicit mood-change requests."""
+    """Identify positive experiences in CHANGE and EXPLORE requests."""
 
-    if get_emotion_direction(preferences) != "CHANGE":
+    if get_emotion_direction(preferences) not in {
+        "CHANGE",
+        "EXPLORE",
+    }:
         return False
 
     positive_experiences = {
@@ -296,28 +299,38 @@ def is_positive_mood_change_request(preferences):
 
 
 def has_severe_negative_content(movie):
-    """Detect explicit severe themes in movie metadata."""
+    """Detect explicit severe themes in available movie metadata."""
 
     fields = [
         get_first_movie_value(movie, "keywords"),
         get_first_movie_value(movie, "overview"),
         get_first_movie_value(movie, "storyline"),
+        get_first_movie_value(movie, "themes"),
     ]
 
-    text = " ".join(
-        " ".join(value) if isinstance(value, (list, tuple, set))
-        else str(value or "")
-        for value in fields
-    ).lower()
+    text_parts = []
+
+    for value in fields:
+        if isinstance(value, dict):
+            value = list(value.values())
+
+        if isinstance(value, (list, tuple, set)):
+            text_parts.extend(
+                str(item) for item in value if item is not None
+            )
+        elif value is not None:
+            text_parts.append(str(value))
+
+    text = re.sub(r"[_-]+", " ", " ".join(text_parts).lower())
 
     for term in SEVERE_NEGATIVE_TERMS:
-        pattern = r"(?<!\w)" + re.escape(term) + r"(?!\w)"
+        normalized_term = re.sub(r"[_-]+", " ", term.lower())
+        pattern = r"(?<!\w)" + re.escape(normalized_term) + r"(?!\w)"
+
         if re.search(pattern, text):
             return True
 
     return False
-
-
 def calculate_experience_score(movie, preferences):
     """Score desired experiences and penalize explicit conflicts."""
 
@@ -346,7 +359,12 @@ def calculate_experience_score(movie, preferences):
         is_positive_mood_change_request(preferences)
         and "bittersweet" in actual
     ):
-        score -= 0.10
+        is_feel_good_explore = (
+            get_emotion_direction(preferences) == "EXPLORE"
+            and "feel_good" in desired
+        )
+
+        score -= 0.20 if is_feel_good_explore else 0.10
 
     return max(0.0, min(score, 1.0))
 
@@ -953,8 +971,8 @@ def calculate_movie_score(movie, parsed_query=None):
     # For explicit mood-change requests, missing emotional evidence
     # must not cause the emotional weights to be redistributed.
     # Give missing evidence a conservative score instead.
-    is_mood_change = (
-        get_emotion_direction(preferences) == "CHANGE"
+    is_mood_change = is_positive_mood_change_request(
+        preferences
     )
 
     has_experience_tags = bool(
@@ -1021,8 +1039,12 @@ def calculate_movie_score(movie, parsed_query=None):
             ):
                 final_score *= 0.75
 
-            if has_severe_negative_content(movie):
-                final_score = 0.0
+    # Apply severe-content protection to positive CHANGE and EXPLORE requests.
+    if (
+        is_positive_mood_change_request(preferences)
+        and has_severe_negative_content(movie)
+    ):
+        final_score = 0.0
 
     return {
         "final_score": round(final_score, 4),
@@ -1226,12 +1248,22 @@ def rank_movies(
         reverse=True,
     )
 
+    # Exclude zero-score movies for positive CHANGE and EXPLORE requests.
+    if is_positive_mood_change_request(parsed_query or {}):
+        ranked_movies = [
+            item for item in ranked_movies
+            if item["score"] > 0
+        ]
+
     # For mood-change requests:
     # - Keep matching emotional metadata.
     # - Allow untagged movies as lower-scored fallbacks.
     # - Reject movies with explicitly conflicting emotional metadata.
     if (
-        get_emotion_direction(parsed_query or {}) == "CHANGE"
+        (
+            get_emotion_direction(parsed_query or {}) == "CHANGE"
+            or is_positive_mood_change_request(parsed_query or {})
+        )
         and (
             get_desired_experiences(parsed_query or {})
             or get_desired_emotions(parsed_query or {})

@@ -65,6 +65,7 @@ def get_default_query() -> Dict[str, Any]:
         "streaming_providers": [],
         "is_happy_ending": None,
         "avoid": [],
+        "content_safety": {"strict": False, "exclude": []},
         "movie_title_query": None,
         "movie_titles": [],
         "needs_clarification": False,
@@ -964,6 +965,21 @@ def extract_structured_constraints(
     if detected_genres:
         result["genres"] = detected_genres
 
+    # Explicit story-style preferences.
+    story_preference_patterns = {
+        "light_hearted": r"\blight[- ]?hearted\b",
+        "dark_comedy": r"\bdark\s+comed(?:y|ies)\b",
+    }
+
+    detected_story_preferences = [
+        preference
+        for preference, pattern in story_preference_patterns.items()
+        if re.search(pattern, message)
+    ]
+
+    if detected_story_preferences:
+        result["story_preferences"] = detected_story_preferences
+
     # RATING RANGE
     rating_range = re.search(
         r"(?:rating|rated)\s*(?:between|from)\s*"
@@ -1413,6 +1429,40 @@ def apply_conversation_context(
                 [] if correction or new_request else old_values
             )
 
+    # STRUCTURED CONTENT SAFETY PREFERENCE
+    new_safety = extracted_data.get("content_safety")
+    old_safety = preferences.get("content_safety")
+
+    if not isinstance(new_safety, dict):
+        new_safety = {"strict": False, "exclude": []}
+
+    if not isinstance(old_safety, dict):
+        old_safety = {"strict": False, "exclude": []}
+
+    new_exclusions = clean_list(new_safety.get("exclude"))
+    old_exclusions = clean_list(old_safety.get("exclude"))
+
+    if new_safety.get("strict") is True and new_exclusions:
+        exclusions = (
+            new_exclusions
+            if correction or new_request
+            else merge_unique(old_exclusions, new_exclusions)
+        )
+        extracted_data["content_safety"] = {
+            "strict": bool(exclusions),
+            "exclude": exclusions,
+        }
+    elif correction or new_request:
+        extracted_data["content_safety"] = {
+            "strict": False,
+            "exclude": [],
+        }
+    else:
+        extracted_data["content_safety"] = {
+            "strict": old_safety.get("strict") is True and bool(old_exclusions),
+            "exclude": old_exclusions,
+        }
+
     # OTHER SCALAR PREFERENCES
     scalar_fields = [
         "ending_preference",
@@ -1454,6 +1504,11 @@ def determine_request_type(
     extracted_data: Dict[str, Any],
 ) -> str:
     """Resolve the downstream request type."""
+
+    # An explicit general-conversation intent must not inherit
+    # a recommendation type from previous emotional preferences.
+    if intent == "general_conversation":
+        return "general"
 
     classified_type = classification.get("request_type")
 
@@ -1622,7 +1677,33 @@ def parse_user_query(
         user_message
     )
 
+    deterministic_story_preferences = (
+        deterministic_constraints.pop("story_preferences", [])
+    )
+
     extracted_data.update(deterministic_constraints)
+
+    merged_story_preferences = merge_unique(
+        clean_list(extracted_data.get("story_preferences")),
+        deterministic_story_preferences,
+    )
+
+    canonical_story_preferences = []
+    seen_story_preferences = set()
+
+    for preference in merged_story_preferences:
+        normalized = preference.strip().lower().replace("-", "_").replace(" ", "_")
+
+        if normalized in {"lighthearted", "light_hearted"}:
+            preference = "light_hearted"
+
+        key = preference.lower()
+
+        if key not in seen_story_preferences:
+            canonical_story_preferences.append(preference)
+            seen_story_preferences.add(key)
+
+    extracted_data["story_preferences"] = canonical_story_preferences
 
     # STEP 3: CURRENT EMOTIONS
     detected_current_emotions = detect_current_emotions(
@@ -1781,6 +1862,14 @@ def parse_user_query(
         user_message,
         re.IGNORECASE,
     ))
+
+    # Support natural Hinglish recommendation requests.
+    if re.search(
+        r"^(?:mujhe\s+)?kuch\s+.+\s+dikhao$",
+        user_message.strip(),
+        re.IGNORECASE,
+    ):
+        explicit_movie_request = True
 
     # "I want a comedy to forget my bad day" is also an explicit
     # movie request even though it does not use "recommend".
@@ -1981,6 +2070,9 @@ def parse_user_query(
         ),
 
         "avoid": clean_list(extracted_data.get("avoid")),
+        "content_safety": extracted_data.get(
+            "content_safety", {"strict": False, "exclude": []}
+        ),
 
         "movie_title_query": extracted_data.get("movie_title_query"),
         "movie_titles": clean_list(extracted_data.get("movie_titles"))[:5],
@@ -2112,6 +2204,9 @@ def get_query_summary(query: Dict[str, Any]) -> Dict[str, Any]:
         "ending_preference": query.get("ending_preference"),
 
         "avoid": clean_list(query.get("avoid")),
+        "content_safety": query.get(
+            "content_safety", {"strict": False, "exclude": []}
+        ),
         "story_preferences": clean_list(
             query.get("story_preferences")
         ),

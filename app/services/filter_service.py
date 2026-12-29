@@ -10,6 +10,8 @@ import logging
 import re
 from collections.abc import Mapping
 
+from app.services.content_safety_service import validate_category_metadata
+
 
 logger = logging.getLogger(__name__)
 
@@ -725,6 +727,46 @@ def matches_avoid_preferences(movie, avoid_preferences):
 # APPLY ALL FILTERS
 # --------------------------------------------------
 
+def matches_content_safety(movie, safety_preferences):
+    """Require verified absence for every strictly excluded category."""
+
+    if not isinstance(safety_preferences, dict):
+        return True
+
+    if safety_preferences.get("strict") is not True:
+        return True
+
+    categories = safety_preferences.get("exclude")
+
+    if not isinstance(categories, list) or not categories:
+        return False
+
+    metadata = get_movie_value(movie, "content_safety_metadata")
+
+    if not isinstance(metadata, dict):
+        return False
+
+    for category in categories:
+        if not isinstance(category, str):
+            return False
+
+        category_metadata = metadata.get(category)
+
+        if not isinstance(category_metadata, dict):
+            return False
+
+        if category_metadata.get("status") != "reviewed_absent":
+            return False
+
+        if validate_category_metadata(
+            category,
+            category_metadata,
+        ):
+            return False
+
+    return True
+
+
 def apply_movie_filters(movies, parsed_query=None):
     """Apply all explicit user preferences to retrieved movies."""
 
@@ -781,6 +823,7 @@ def apply_movie_filters(movies, parsed_query=None):
     )
 
     avoid = get_preference(parsed_query, "avoid")
+    content_safety = get_preference(parsed_query, "content_safety")
 
     logger.info("Active movie filters: %s", get_filter_summary(parsed_query))
 
@@ -856,6 +899,12 @@ def apply_movie_filters(movies, parsed_query=None):
         (
             "avoid",
             lambda movie: matches_avoid_preferences(movie, avoid),
+        ),
+        (
+            "content_safety",
+            lambda movie: matches_content_safety(
+                movie, content_safety
+            ),
         ),
     ]
 

@@ -404,3 +404,109 @@ def test_comforting_experience_still_excludes_horror():
     )
 
     assert get_titles(result) == ["Drama Film"]
+
+def make_reviewed_safety_status(status):
+    metadata = {
+        "status": status,
+        "source": "Verified content review",
+        "review_method": "human_review",
+        "reviewer": "reviewer_1",
+        "reviewed_at": "2026-12-28T10:00:00Z",
+    }
+
+    if status == "present":
+        metadata["evidence"] = "Violence is depicted."
+
+    return metadata
+
+
+def test_strict_safety_allows_reviewed_absent_categories(movies):
+    for movie in movies:
+        movie["content_safety_metadata"] = {
+            "violence": make_reviewed_safety_status("reviewed_absent"),
+            "abuse": make_reviewed_safety_status("reviewed_absent"),
+        }
+
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": True, "exclude": ["violence", "abuse"]}},
+    )
+    assert len(result) == 3
+
+
+def test_strict_safety_excludes_present_category(movies):
+    for movie in movies:
+        movie["content_safety_metadata"] = {
+            "violence": make_reviewed_safety_status("reviewed_absent"),
+            "abuse": make_reviewed_safety_status("reviewed_absent"),
+        }
+
+    movies[0]["content_safety_metadata"]["violence"] = (
+        make_reviewed_safety_status("present")
+    )
+
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": True, "exclude": ["violence", "abuse"]}},
+    )
+    assert len(result) == 2
+    assert "Zindagi Na Milegi Dobara" not in get_titles(result)
+
+
+def test_strict_safety_excludes_unknown_category(movies):
+    for movie in movies:
+        movie["content_safety_metadata"] = {
+            "violence": make_reviewed_safety_status("unknown"),
+        }
+
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": True, "exclude": ["violence"]}},
+    )
+    assert result == []
+
+
+def test_strict_safety_excludes_missing_category(movies):
+    for movie in movies:
+        movie["content_safety_metadata"] = {
+            "violence": make_reviewed_safety_status("reviewed_absent"),
+        }
+
+    movies[0]["content_safety_metadata"].pop("violence")
+
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": True, "exclude": ["violence"]}},
+    )
+    assert len(result) == 2
+    assert "Zindagi Na Milegi Dobara" not in get_titles(result)
+
+
+def test_strict_safety_excludes_invalid_review_metadata(movies):
+    for movie in movies:
+        movie["content_safety_metadata"] = {
+            "violence": {
+                "status": "reviewed_absent",
+                "source": "Verified content review",
+            }
+        }
+
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": True, "exclude": ["violence"]}},
+    )
+    assert result == []
+
+
+def test_non_strict_safety_does_not_change_existing_filtering(movies):
+    result = apply_movie_filters(
+        movies,
+        {"content_safety": {"strict": False, "exclude": ["violence"]}},
+    )
+    assert len(result) == 3
+
+def test_strict_safety_rejects_empty_exclusions():
+    from app.services.filter_service import matches_content_safety
+
+    movie = {"content_safety_metadata": {}}
+    assert matches_content_safety(movie, {"strict": True, "exclude": []}) is False
