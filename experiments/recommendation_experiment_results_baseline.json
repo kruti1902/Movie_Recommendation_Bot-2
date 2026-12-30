@@ -1,0 +1,3067 @@
+[
+  {
+    "experiment": "Comforting Bollywood",
+    "query": "I've had an exhausting week. Recommend 10 lighthearted Bollywood movies that will make me feel better.",
+    "parsed_intent": "mood_transformation",
+    "request_type": "mood_transformation",
+    "contextual_request": false,
+    "parsed_preferences": {
+      "intent": "mood_transformation",
+      "request_type": "mood_transformation",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [
+        "happiness",
+        "peace",
+        "excitement"
+      ],
+      "desired_experiences": [
+        "feel_good",
+        "playful"
+      ],
+      "target_emotion": "happiness",
+      "emotion_direction": "CHANGE",
+      "recommendation_strategy": "change_current_mood",
+      "genres": [],
+      "language": "Hindi",
+      "story_preferences": [
+        "light_hearted"
+      ],
+      "ending_preference": "any",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": null,
+      "max_year": null,
+      "min_rating": null,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": null,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": {
+          "emotion": "happiness",
+          "emotional_subcategories": [
+            "cheerful",
+            "joyful",
+            "playful",
+            "excited",
+            "lighthearted",
+            "content",
+            "optimistic"
+          ],
+          "movie_tags": [
+            "feel_good",
+            "comedy",
+            "uplifting",
+            "wholesome",
+            "cheerful",
+            "lighthearted"
+          ]
+        },
+        "desired_emotions": [
+          {
+            "emotion": "happiness",
+            "emotional_subcategories": [
+              "cheerful",
+              "joyful",
+              "playful",
+              "excited",
+              "lighthearted",
+              "content",
+              "optimistic"
+            ],
+            "movie_tags": [
+              "feel_good",
+              "comedy",
+              "uplifting",
+              "wholesome",
+              "cheerful",
+              "lighthearted"
+            ]
+          },
+          {
+            "emotion": "peace",
+            "emotional_subcategories": [
+              "calming",
+              "comforting",
+              "healing",
+              "hopeful",
+              "acceptance",
+              "slow_living",
+              "inner_peace",
+              "warmth"
+            ],
+            "movie_tags": [
+              "comforting",
+              "healing",
+              "hopeful",
+              "calming",
+              "slow_living"
+            ]
+          },
+          {
+            "emotion": "excitement",
+            "emotional_subcategories": [
+              "adventurous",
+              "thrilling",
+              "adrenaline",
+              "fast_paced",
+              "mind_bending",
+              "action_filled",
+              "mysterious"
+            ],
+            "movie_tags": [
+              "adventure",
+              "thriller",
+              "action",
+              "mind_bending",
+              "fast_paced"
+            ]
+          }
+        ],
+        "desired_experiences": [
+          {
+            "experience": "feel_good",
+            "related_emotions": [
+              "happiness",
+              "peace"
+            ],
+            "movie_tags": [
+              "uplifting",
+              "positive",
+              "cheerful",
+              "wholesome",
+              "feel_good"
+            ],
+            "search_keywords": [
+              "uplifting",
+              "positive",
+              "cheerful",
+              "wholesome"
+            ]
+          },
+          {
+            "experience": "playful",
+            "related_emotions": [
+              "happiness",
+              "excitement"
+            ],
+            "movie_tags": [
+              "funny",
+              "comedy",
+              "humorous",
+              "lighthearted",
+              "playful"
+            ],
+            "search_keywords": [
+              "fun",
+              "lighthearted",
+              "playful",
+              "comedy",
+              "humorous",
+              "funny"
+            ]
+          }
+        ],
+        "recommendation_tags": [
+          "feel_good",
+          "comedy",
+          "uplifting",
+          "wholesome",
+          "cheerful",
+          "lighthearted",
+          "comforting",
+          "healing",
+          "hopeful",
+          "calming",
+          "slow_living",
+          "adventure",
+          "thriller",
+          "action",
+          "mind_bending",
+          "fast_paced",
+          "positive",
+          "funny",
+          "humorous",
+          "playful"
+        ],
+        "emotion_direction": "CHANGE",
+        "recommendation_strategy": "change_current_mood"
+      },
+      "mood_strategy": {
+        "strategy": "change_current_mood",
+        "description": "Recommend movies that help the user move from their current emotion toward their explicitly desired emotional experience.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": "happiness",
+        "desired_emotions": [
+          "happiness",
+          "peace",
+          "excitement"
+        ],
+        "desired_experiences": [
+          "feel_good",
+          "playful"
+        ],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "mood_transformation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "happiness",
+          "peace",
+          "excitement"
+        ],
+        "desired_experiences": [
+          "feel_good",
+          "playful"
+        ],
+        "target_emotion": "happiness",
+        "emotion_direction": "CHANGE",
+        "intensity": null,
+        "genres": [],
+        "language": "Hindi",
+        "story_preferences": [
+          "light_hearted"
+        ],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "min_year": null,
+        "max_year": null,
+        "min_rating": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "happiness",
+          "peace",
+          "excitement"
+        ],
+        "desired_experiences": [
+          "feel_good",
+          "playful"
+        ],
+        "target_emotion": "happiness",
+        "emotion_direction": "CHANGE",
+        "intensity": null,
+        "genres": [],
+        "language": "Hindi",
+        "story_preferences": [
+          "light_hearted"
+        ],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null
+      },
+      "classification": {
+        "request_type": "mood_transformation",
+        "intent": "mood_transformation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "happiness",
+          "peace",
+          "excitement"
+        ],
+        "desired_experiences": [
+          "feel_good",
+          "playful"
+        ],
+        "target_emotion": "happiness",
+        "emotion_direction": "CHANGE",
+        "recommendation_strategy": "change_current_mood",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": 10,
+      "intensity": null
+    },
+    "total_retrieved": 200,
+    "total_filtered": 200,
+    "total_recommended": 10,
+    "recommendations": [
+      {
+        "id": 21965,
+        "title": "Zindagi Na Milegi Dobara",
+        "original_title": "\u091c\u093c\u093f\u0928\u094d\u0926\u0917\u0940 \u0928\u093e \u092e\u093f\u0932\u0947\u0917\u0940 \u0926\u094b\u092c\u093e\u0930\u093e",
+        "release_year": 2011,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "Three friends who were inseparable in childhood decide to go on a three-week-long bachelor road trip to Spain, in order to re-establish their bond and explore thrilling adventures, before one of them gets married. What will they learn of themselves and each other during the adventure?",
+        "storyline": null,
+        "tagline": "Lets Make This The Most Memorable Road Trip Ever",
+        "genres": [
+          "Drama",
+          "Comedy",
+          "Romance"
+        ],
+        "keywords": [
+          "school friend",
+          "friendship",
+          "cheating",
+          "painter",
+          "poet",
+          "vacation",
+          "travel",
+          "scuba diving",
+          "misunderstanding",
+          "lyricist",
+          "childhood friends",
+          "road movie",
+          "flirting",
+          "female domination",
+          "scuba diver",
+          "father son conflict",
+          "sky diving"
+        ],
+        "runtime": 154,
+        "content_rating": null,
+        "rating": 7.515,
+        "vote_count": 305,
+        "popularity": 18.163,
+        "poster_path": "/hKO9O715wYxjkQSEv47giCYcyO8.jpg",
+        "emotional_experiences": [
+          "adventure",
+          "feel_good",
+          "playful"
+        ],
+        "primary_emotions": [
+          "excitement",
+          "nostalgia",
+          "happiness"
+        ],
+        "secondary_emotions": [],
+        "mood_tags": [
+          "upbeat",
+          "adventurous"
+        ],
+        "emotional_intensity": 3.0,
+        "emotional_tone": "uplifting",
+        "ending_type": "happy",
+        "is_happy_ending": true,
+        "themes": [
+          "friendship",
+          "road_trip",
+          "bachelor_trip",
+          "self-discovery"
+        ],
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.7282,
+        "score_breakdown": {
+          "experience": 1.0,
+          "emotion": 0.6667,
+          "similarity": 0.1939,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.7302,
+          "popularity": 0.4338,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 22230,
+        "title": "Barfi!",
+        "original_title": "\u092c\u0930\u094d\u092b\u0940!",
+        "release_year": 2012,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "Three young people learn that love can neither be defined nor contained by society's definition of normal and abnormal.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Romance",
+          "Comedy"
+        ],
+        "keywords": [
+          "deaf-mute",
+          "autism",
+          "love",
+          "wedding",
+          "handicapped"
+        ],
+        "runtime": 151,
+        "content_rating": null,
+        "rating": 7.503,
+        "vote_count": 290,
+        "popularity": 13.476,
+        "poster_path": "/8lVuWmArvr41CvyvpgI3elD5iB1.jpg",
+        "emotional_experiences": [
+          "feel_good",
+          "playful"
+        ],
+        "primary_emotions": [
+          "love",
+          "happiness"
+        ],
+        "secondary_emotions": [],
+        "mood_tags": [
+          "romantic",
+          "comedic",
+          "dramatic"
+        ],
+        "emotional_intensity": 3.0,
+        "emotional_tone": "heartwarming",
+        "ending_type": "bittersweet",
+        "is_happy_ending": false,
+        "themes": [
+          "love_beyond_societal_norms",
+          "relationships"
+        ],
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.6536,
+        "score_breakdown": {
+          "experience": 1.0,
+          "emotion": 0.3333,
+          "similarity": 0.2316,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.7282,
+          "popularity": 0.4173,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 29337,
+        "title": "Hichki",
+        "original_title": "Hichki",
+        "release_year": 2018,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "Hichki presents a positive and inspiring story about a woman who turns her biggest weakness into her biggest strength.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Comedy"
+        ],
+        "keywords": null,
+        "runtime": 116,
+        "content_rating": null,
+        "rating": 7.563,
+        "vote_count": 119,
+        "popularity": 7.535,
+        "poster_path": "/awN7MPVHcubWEqfo7T5jidx3xYY.jpg",
+        "emotional_experiences": [
+          "inspirational",
+          "motivational",
+          "empowering",
+          "feel_good"
+        ],
+        "primary_emotions": [
+          "motivation",
+          "hope"
+        ],
+        "secondary_emotions": [],
+        "mood_tags": [
+          "inspiring",
+          "positive"
+        ],
+        "emotional_intensity": 3.0,
+        "emotional_tone": "uplifting",
+        "ending_type": "happy",
+        "is_happy_ending": true,
+        "themes": [
+          "turning_weakness_into_strength",
+          "perseverance"
+        ],
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4291,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.0,
+          "similarity": 0.2413,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.7101,
+          "popularity": 0.3466,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 432887,
+        "title": "Do Minute",
+        "original_title": "Do Minute",
+        "release_year": 2020,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": null,
+        "storyline": null,
+        "tagline": "Tragedy with Comedy",
+        "genres": [],
+        "keywords": null,
+        "runtime": null,
+        "content_rating": null,
+        "rating": 0.0,
+        "vote_count": 0,
+        "popularity": 1.103,
+        "poster_path": "/nR0yRq1jMUOpl7y1dDdehnZOf4x.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.1643,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.0743,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 224926,
+        "title": "Kissaa Kursee Kaa",
+        "original_title": "\u0915\u093f\u0938\u094d\u0938\u093e \u0915\u0941\u0930\u094d\u0938\u0940 \u0915\u093e",
+        "release_year": 1978,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "The plot revolved around a corrupt and evil politician Gangaram or Gangu, trying to woo personified public, depicted as mute and helpless looking. The movie is a humorous comment over the system and the selfishness of the politicians regarded as a motion picture version of the cartoonist columns that are the most brutal taunt over the politics.",
+        "storyline": null,
+        "tagline": "The story of an evil politician.",
+        "genres": [],
+        "keywords": null,
+        "runtime": 142,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 1,
+        "popularity": 0.6,
+        "poster_path": "/zfHtBz1f5JAAD3JXpzmfWDqLYZA.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.0346,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6078,
+          "popularity": 0.0582,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 251903,
+        "title": "Yaara Silly Silly",
+        "original_title": "Yaara Silly Silly",
+        "release_year": 2015,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "After spending time with a prostitute, a man later meets her on a train where their fond memories are rekindled and their romance blossoms",
+        "storyline": null,
+        "tagline": "A love story born in bed",
+        "genres": [],
+        "keywords": null,
+        "runtime": 108,
+        "content_rating": null,
+        "rating": 6.0,
+        "vote_count": 1,
+        "popularity": 1.166,
+        "poster_path": "/fbUQRfJ8AWxTD905TjhZS04Zeao.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.4054,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.0733,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 262283,
+        "title": "Life Express",
+        "original_title": "Life Express",
+        "release_year": 2010,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "It's a story about an urbanized couple Tanvi and Nikhil whose life's pace revolves around their respective careers so much so, that they have no time to spend with each other or start a family. The film deals with motherhood, love, aspirations and priorities individuals make in their lives, touching upon major societal issues, solutions and trading of human emotions for personal benefits.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [],
+        "keywords": null,
+        "runtime": 122,
+        "content_rating": null,
+        "rating": 6.0,
+        "vote_count": 1,
+        "popularity": 0.628,
+        "poster_path": "/dQuLOTiUSguJ9TuLeKbowwoDg0d.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.3446,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.059,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 398095,
+        "title": "My Own Sky",
+        "original_title": "Apna Asmaan",
+        "release_year": 2007,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "In order to make their autistic child a genius, a couple injects a drug into his body, only to face drastic consequences later.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Science Fiction"
+        ],
+        "keywords": null,
+        "runtime": 110,
+        "content_rating": null,
+        "rating": 0.0,
+        "vote_count": 0,
+        "popularity": 1.185,
+        "poster_path": "/riCvZLjAfS72v1JjilnXUMAMcwt.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.344,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.0782,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 44806,
+        "title": "All the Best: Fun Begins",
+        "original_title": "\u0906\u0932 \u0925\u0947 \u092c\u0947\u0938\u094d\u091f: \u092b\u0928 \u092c\u0947\u0917\u093f\u0902\u0938",
+        "release_year": 2009,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "All The Best is a rib-tickling comedy based on hilarious situations resulting from mistaken identities and goof ups.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Action",
+          "Comedy",
+          "Music"
+        ],
+        "keywords": [
+          "mistaken identity",
+          "plan gone wrong",
+          "debt"
+        ],
+        "runtime": 144,
+        "content_rating": null,
+        "rating": 6.3,
+        "vote_count": 40,
+        "popularity": 4.761,
+        "poster_path": "/wS4HXoaijxIbI8lv6H9MFNKAcQa.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.1734,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6133,
+          "popularity": 0.2732,
+          "story": 1.0
+        }
+      },
+      {
+        "id": 147563,
+        "title": "Tamanchey",
+        "original_title": "Tamanchey",
+        "release_year": 2014,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "An aggressive, passionate acidic love story between two criminals whilst on the run from the law.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Crime",
+          "Romance"
+        ],
+        "keywords": null,
+        "runtime": 113,
+        "content_rating": null,
+        "rating": 3.5,
+        "vote_count": 4,
+        "popularity": 0.84,
+        "poster_path": "/fxFdGYqNlcuWR8Bc1WB4yYz8R15.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.3,
+        "score_breakdown": {
+          "experience": 0.2,
+          "emotion": 0.2,
+          "similarity": 0.3374,
+          "genre": 0.5,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5815,
+          "popularity": 0.111,
+          "story": 0.5
+        }
+      }
+    ],
+    "quality_diagnostics": {
+      "result_count": 10,
+      "requested_count": 10,
+      "average_component_scores": {
+        "experience": 0.39,
+        "emotion": 0.24,
+        "similarity": 0.247,
+        "genre": 0.5,
+        "ending": 0.5,
+        "intensity": 0.5,
+        "rating": 0.6371,
+        "popularity": 0.1925,
+        "story": 0.8
+      },
+      "weak_components": [
+        "emotion",
+        "experience"
+      ],
+      "duplicate_titles": [],
+      "warnings": [
+        "weak_preference_relevance"
+      ],
+      "is_complete": true
+    }
+  },
+  {
+    "experiment": "Explicit filters",
+    "query": "Recommend 10 Hindi movies released after 2015, rated above 7, with happy endings.",
+    "parsed_intent": "movie_search",
+    "request_type": "movie_search",
+    "contextual_request": false,
+    "parsed_preferences": {
+      "intent": "movie_search",
+      "request_type": "movie_search",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [],
+      "desired_experiences": [],
+      "target_emotion": null,
+      "emotion_direction": null,
+      "recommendation_strategy": "general_recommendation",
+      "genres": [],
+      "language": "Hindi",
+      "story_preferences": [],
+      "ending_preference": "happy",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": 2016,
+      "max_year": null,
+      "min_rating": 7.000001,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": true,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "recommendation_tags": [],
+        "emotion_direction": null,
+        "recommendation_strategy": "search_movies"
+      },
+      "mood_strategy": {
+        "strategy": "general_recommendation",
+        "description": "Recommend movies using the user's available preferences and movie requirements.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "movie_search",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [],
+        "language": "Hindi",
+        "story_preferences": [],
+        "ending_preference": "happy",
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": true,
+        "min_rating": 7.000001,
+        "min_year": 2016,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "max_year": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [],
+        "language": "Hindi",
+        "story_preferences": [],
+        "ending_preference": "happy",
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": true,
+        "min_rating": 7.000001,
+        "min_year": 2016
+      },
+      "classification": {
+        "request_type": "movie_search",
+        "intent": "movie_search",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "recommendation_strategy": "search_movies",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": 10,
+      "intensity": null
+    },
+    "total_retrieved": 200,
+    "total_filtered": 1,
+    "total_recommended": 1,
+    "recommendations": [
+      {
+        "id": 12694,
+        "title": "Dangal",
+        "original_title": "\u0926\u0902\u0917\u0932",
+        "release_year": 2016,
+        "language": "hi",
+        "original_language": "hi",
+        "overview": "Dangal is an extraordinary true story based on the life of Mahavir Singh and his two daughters, Geeta and Babita Phogat. The film traces the inspirational journey of a father who trains his daughters to become world class wrestlers.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Action",
+          "Family",
+          "Comedy"
+        ],
+        "keywords": [
+          "small town",
+          "strong woman",
+          "sports",
+          "parent child relationship",
+          "empowerment",
+          "feminism",
+          "wrestling",
+          "training",
+          "biography",
+          "autobiography",
+          "domestic abuse",
+          "fighting",
+          "womanhood",
+          "endurance",
+          "woman vs woman fight",
+          "female empowerment",
+          "determination",
+          "strength training",
+          "abusive father",
+          "overcoming fears",
+          "father daughter relationship"
+        ],
+        "runtime": 161,
+        "content_rating": null,
+        "rating": 8.0,
+        "vote_count": 667,
+        "popularity": 13.797,
+        "poster_path": "https://image.tmdb.org/t/p/original/cJRPOLEexI7qp2DKtFfCh7YaaUG.jpg",
+        "emotional_experiences": [
+          "inspirational",
+          "motivational",
+          "empowering",
+          "feel_good"
+        ],
+        "primary_emotions": [
+          "motivation",
+          "excitement",
+          "happiness"
+        ],
+        "secondary_emotions": [],
+        "mood_tags": [
+          "inspirational",
+          "determined",
+          "uplifting"
+        ],
+        "emotional_intensity": 4.0,
+        "emotional_tone": "uplifting",
+        "ending_type": "happy",
+        "is_happy_ending": true,
+        "themes": [
+          "wrestling",
+          "father-daughter_relationship",
+          "sports",
+          "perseverance",
+          "fatherhood",
+          "family"
+        ],
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4264,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0119,
+          "genre": 0.5,
+          "ending": 1.0,
+          "intensity": 0.5,
+          "rating": 0.7861,
+          "popularity": 0.4599,
+          "story": 0.5
+        }
+      }
+    ],
+    "quality_diagnostics": {
+      "result_count": 1,
+      "requested_count": 10,
+      "average_component_scores": {
+        "experience": 0.5,
+        "emotion": 0.5,
+        "similarity": 0.0119,
+        "genre": 0.5,
+        "ending": 1.0,
+        "intensity": 0.5,
+        "rating": 0.7861,
+        "popularity": 0.4599,
+        "story": 0.5
+      },
+      "weak_components": [],
+      "duplicate_titles": [],
+      "warnings": [
+        "fewer_results_than_requested"
+      ],
+      "is_complete": false
+    }
+  },
+  {
+    "experiment": "Story similarity",
+    "query": "I loved Dangal. Suggest movies with similar emotional depth, family relationships and inspiring stories, but not necessarily sports movies.",
+    "parsed_intent": "emotion_based_recommendation",
+    "request_type": "emotion_based",
+    "contextual_request": false,
+    "parsed_preferences": {
+      "intent": "emotion_based_recommendation",
+      "request_type": "emotion_based",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [
+        "motivation",
+        "hope"
+      ],
+      "desired_experiences": [
+        "inspirational",
+        "motivational"
+      ],
+      "target_emotion": "motivation",
+      "emotion_direction": "EXPLORE",
+      "recommendation_strategy": "explore_emotional_experience",
+      "genres": [
+        "Family"
+      ],
+      "language": null,
+      "story_preferences": [
+        "emotionally_deep"
+      ],
+      "ending_preference": "any",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": null,
+      "max_year": null,
+      "min_rating": null,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": null,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": {
+          "emotion": "motivation",
+          "emotional_subcategories": [
+            "inspiring",
+            "ambitious",
+            "determined",
+            "overcoming_failure",
+            "personal_growth",
+            "success",
+            "self_belief"
+          ],
+          "movie_tags": [
+            "motivational",
+            "inspirational",
+            "personal_growth",
+            "ambition",
+            "overcoming_failure"
+          ]
+        },
+        "desired_emotions": [
+          {
+            "emotion": "motivation",
+            "emotional_subcategories": [
+              "inspiring",
+              "ambitious",
+              "determined",
+              "overcoming_failure",
+              "personal_growth",
+              "success",
+              "self_belief"
+            ],
+            "movie_tags": [
+              "motivational",
+              "inspirational",
+              "personal_growth",
+              "ambition",
+              "overcoming_failure"
+            ]
+          },
+          {
+            "emotion": "hope",
+            "emotional_subcategories": [
+              "hopeful",
+              "encouraged",
+              "optimistic",
+              "looking_forward"
+            ],
+            "movie_tags": []
+          }
+        ],
+        "desired_experiences": [
+          {
+            "experience": "inspirational",
+            "related_emotions": [
+              "motivation",
+              "hope"
+            ],
+            "movie_tags": [
+              "courage",
+              "overcoming_obstacles",
+              "achievement",
+              "determination"
+            ],
+            "search_keywords": [
+              "courage",
+              "overcoming obstacles",
+              "achievement",
+              "determination"
+            ]
+          },
+          {
+            "experience": "motivational",
+            "related_emotions": [
+              "motivation",
+              "hope"
+            ],
+            "movie_tags": [
+              "determination",
+              "ambition",
+              "success",
+              "overcoming_failure",
+              "inspiration"
+            ],
+            "search_keywords": [
+              "determination",
+              "ambition",
+              "success",
+              "overcoming failure",
+              "inspiration"
+            ]
+          }
+        ],
+        "recommendation_tags": [
+          "motivational",
+          "inspirational",
+          "personal_growth",
+          "ambition",
+          "overcoming_failure",
+          "courage",
+          "overcoming_obstacles",
+          "achievement",
+          "determination",
+          "success",
+          "inspiration"
+        ],
+        "emotion_direction": "EXPLORE",
+        "recommendation_strategy": "explore_emotional_experience"
+      },
+      "mood_strategy": {
+        "strategy": "explore_emotional_experience",
+        "description": "Recommend movies that provide the particular emotional experience the user wants to explore.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": "motivation",
+        "desired_emotions": [
+          "motivation",
+          "hope"
+        ],
+        "desired_experiences": [
+          "inspirational",
+          "motivational"
+        ],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "emotion_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "motivation",
+          "hope"
+        ],
+        "desired_experiences": [
+          "inspirational",
+          "motivational"
+        ],
+        "target_emotion": "motivation",
+        "emotion_direction": "EXPLORE",
+        "intensity": null,
+        "genres": [
+          "Family"
+        ],
+        "language": null,
+        "story_preferences": [
+          "emotionally_deep"
+        ],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "min_year": null,
+        "max_year": null,
+        "min_rating": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "emotion_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "motivation",
+          "hope"
+        ],
+        "desired_experiences": [
+          "inspirational",
+          "motivational"
+        ],
+        "target_emotion": "motivation",
+        "emotion_direction": "EXPLORE",
+        "intensity": null,
+        "genres": [
+          "Family"
+        ],
+        "language": null,
+        "story_preferences": [
+          "emotionally_deep"
+        ],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null
+      },
+      "classification": {
+        "request_type": "emotion_based",
+        "intent": "emotion_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "motivation",
+          "hope"
+        ],
+        "desired_experiences": [
+          "inspirational",
+          "motivational"
+        ],
+        "target_emotion": "motivation",
+        "emotion_direction": "EXPLORE",
+        "recommendation_strategy": "explore_emotional_experience",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": null,
+      "intensity": null
+    },
+    "total_retrieved": 200,
+    "total_filtered": 103,
+    "total_recommended": 10,
+    "recommendations": [
+      {
+        "id": 441656,
+        "title": "I Married My Mother",
+        "original_title": "Ho sposato mia madre",
+        "release_year": 2019,
+        "language": "it",
+        "original_language": "it",
+        "overview": "A man discovers what real love is through the eyes of his sick mother",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Family"
+        ],
+        "keywords": [
+          "coming out",
+          "alzheimer's disease",
+          "based on true story",
+          "family secrets",
+          "betrayal",
+          "teenage pregnancy",
+          "elder care",
+          "lesbian"
+        ],
+        "runtime": 83,
+        "content_rating": null,
+        "rating": 0.0,
+        "vote_count": 0,
+        "popularity": 1.102,
+        "poster_path": "/aftf3AVsqtdyPaN9rqmGs488sRo.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4522,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.1845,
+          "genre": 0.85,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.0743,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 45069,
+        "title": "The 1st 13th Annual Fancy Anvil Awards Show Program Special: Live in Stereo",
+        "original_title": "The 1st 13th Annual Fancy Anvil Awards Show Program Special: Live in Stereo",
+        "release_year": 2002,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Cartoon Network holds an awards show awarding cartoon excellence.",
+        "storyline": null,
+        "tagline": "Live In Stereo",
+        "genres": [
+          "Animation",
+          "Family",
+          "Comedy"
+        ],
+        "keywords": [
+          "cartoon",
+          "awards show",
+          "talking animal"
+        ],
+        "runtime": 120,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 40,
+        "popularity": 4.015,
+        "poster_path": null,
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4401,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0023,
+          "genre": 0.8,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.7778,
+          "popularity": 0.2663,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 377523,
+        "title": "Age of Turmoil",
+        "original_title": "Age of Turmoil",
+        "release_year": 1953,
+        "language": "en",
+        "original_language": "en",
+        "overview": "An afternoon and evening in the complicated lives of six teenagers.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Family"
+        ],
+        "keywords": [
+          "ephemeral film"
+        ],
+        "runtime": 19,
+        "content_rating": null,
+        "rating": 0.0,
+        "vote_count": 0,
+        "popularity": 0.6,
+        "poster_path": "/8TZB8QbVAtrz2OWzQWafJmCh86i.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4484,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.1798,
+          "genre": 0.85,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6,
+          "popularity": 0.047,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 216527,
+        "title": "Christmas in July",
+        "original_title": "Christmas in July",
+        "release_year": 2019,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Daniel is a once-famous musician running away from his talent. One of the few friends he has left is his grandmother, and their special bond was always the Christmas season they both loved so much. Now it's summer and she's dying, so Daniel decides to give her one last gift -- the holidays she won't live to see. He dusts off his old guitar (and his old inspiration) and sets out to bring his grandmother Christmas in July.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Family"
+        ],
+        "keywords": [
+          "musician",
+          "christmas"
+        ],
+        "runtime": 99,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 1,
+        "popularity": 1.146,
+        "poster_path": "/7E48lNRAInK47fndmPRBGzWccsi.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4389,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0396,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6078,
+          "popularity": 0.0728,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 199724,
+        "title": "Can't Be Heaven",
+        "original_title": "Can't Be Heaven",
+        "release_year": 2000,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Everyone eventually meets the love of their lives. Sometimes, like Danny and Julia, that person comes along when you are 13 years old. Other times, like Hubbie and his sweetheart, star-crossed love makes getting together a life-long adventure. This heartwarming story will make you feel like falling in love all over again.",
+        "storyline": null,
+        "tagline": "New Love. Lost Love. True Love.",
+        "genres": [
+          "Family",
+          "Comedy",
+          "Drama"
+        ],
+        "keywords": [
+          "coming of age"
+        ],
+        "runtime": 94,
+        "content_rating": null,
+        "rating": 5.5,
+        "vote_count": 2,
+        "popularity": 2.105,
+        "poster_path": "/nckYTiDMcFuS39ySuXFr0Ui0ELw.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4399,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.1623,
+          "genre": 0.8,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5981,
+          "popularity": 0.1116,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 198703,
+        "title": "Christmas at Water's Edge",
+        "original_title": "Christmas at Water's Edge",
+        "release_year": 2004,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Everyone knows Christmas is a time of giving \u2014 well, everyone but one wealthy, spoiled college student who's about to get the ultimate wake-up call. When she helps organize a holiday concert at a youth center, little does she know the grumpy cabbie she works with is actually an angel in training.",
+        "storyline": null,
+        "tagline": "She can save the day... with a little help from above.",
+        "genres": [
+          "Family"
+        ],
+        "keywords": null,
+        "runtime": 87,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 2,
+        "popularity": 1.845,
+        "poster_path": "/dTmFdEcIRISaPEJ2vOoZu0sA1S7.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4364,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0155,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6154,
+          "popularity": 0.1072,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 199116,
+        "title": "Dear Santa",
+        "original_title": "Dear Santa",
+        "release_year": 2005,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Dear Santa is based on a selection of the most compelling letters the U.S. Postal Service receives from children asking for Santa's help. Their dramatic and heartwarming stories will be told as their holiday dreams are fulfilled.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Family"
+        ],
+        "keywords": null,
+        "runtime": 42,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 2,
+        "popularity": 1.197,
+        "poster_path": "/dr347RaCnvk8Ya7Grzc3B4u6Qo1.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4364,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0196,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6154,
+          "popularity": 0.0943,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 224916,
+        "title": "Life",
+        "original_title": "Life",
+        "release_year": 2020,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Life is an experimental super short film about time of life. The duration of this film is only 4 seconds (not minutes) because life is very short and very fast.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Family"
+        ],
+        "keywords": [
+          "short film"
+        ],
+        "runtime": 1,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 1,
+        "popularity": 0.6,
+        "poster_path": "/duFJshuXt1rMxNkjxvuECtOEHrX.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4337,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0261,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6078,
+          "popularity": 0.0582,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 217292,
+        "title": "Forbudt for b\u00f8rn",
+        "original_title": "Forbudt for b\u00f8rn",
+        "release_year": 1998,
+        "language": "en",
+        "original_language": "en",
+        "overview": "The second film of the trilogy, \"It is forbidden for children\". The family is pushed into depression and the heavy drinking mother Skrubsak does not help.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Family"
+        ],
+        "keywords": null,
+        "runtime": 90,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 1,
+        "popularity": 1.325,
+        "poster_path": "/1gd4sRnDyvE4OFt1r5EdZMYHpjl.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4355,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0264,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6078,
+          "popularity": 0.0768,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 188501,
+        "title": "Pretty Outrageous",
+        "original_title": "Pretty Outrageous",
+        "release_year": 2017,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Three talented teens enter a local competition to be the next big Girl Band.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Family"
+        ],
+        "keywords": null,
+        "runtime": 75,
+        "content_rating": null,
+        "rating": 10.0,
+        "vote_count": 2,
+        "popularity": 1.4,
+        "poster_path": "/jsQRswsFqyV8X88HzEbF89syHpn.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4322,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.0037,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6154,
+          "popularity": 0.0987,
+          "story": 0.5
+        }
+      }
+    ],
+    "quality_diagnostics": {
+      "result_count": 10,
+      "requested_count": 10,
+      "average_component_scores": {
+        "experience": 0.5,
+        "emotion": 0.5,
+        "similarity": 0.066,
+        "genre": 0.93,
+        "ending": 0.5,
+        "intensity": 0.5,
+        "rating": 0.6246,
+        "popularity": 0.1007,
+        "story": 0.5
+      },
+      "weak_components": [],
+      "duplicate_titles": [],
+      "warnings": [],
+      "is_complete": true
+    }
+  },
+  {
+    "experiment": "Thriller constraints",
+    "query": "I want an intense psychological thriller with unexpected twists, a gripping story and minimal violence.",
+    "parsed_intent": "emotion_based_recommendation",
+    "request_type": "emotion_based",
+    "contextual_request": false,
+    "parsed_preferences": {
+      "intent": "emotion_based_recommendation",
+      "request_type": "emotion_based",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [
+        "fear",
+        "excitement",
+        "curiosity"
+      ],
+      "desired_experiences": [
+        "suspenseful",
+        "psychological_thriller",
+        "mind_bending"
+      ],
+      "target_emotion": null,
+      "emotion_direction": "EXPLORE",
+      "recommendation_strategy": "explore_emotional_experience",
+      "genres": [
+        "Thriller"
+      ],
+      "language": null,
+      "story_preferences": [],
+      "ending_preference": "any",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": null,
+      "max_year": null,
+      "min_rating": null,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": null,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [
+          {
+            "emotion": "fear",
+            "emotional_subcategories": [
+              "scared",
+              "anxious",
+              "paranoid",
+              "disturbed",
+              "suspenseful",
+              "psychological_fear",
+              "survival_fear"
+            ],
+            "movie_tags": [
+              "psychological_thriller",
+              "horror",
+              "suspense",
+              "survival",
+              "mystery"
+            ]
+          },
+          {
+            "emotion": "excitement",
+            "emotional_subcategories": [
+              "adventurous",
+              "thrilling",
+              "adrenaline",
+              "fast_paced",
+              "mind_bending",
+              "action_filled",
+              "mysterious"
+            ],
+            "movie_tags": [
+              "adventure",
+              "thriller",
+              "action",
+              "mind_bending",
+              "fast_paced"
+            ]
+          },
+          {
+            "emotion": "curiosity",
+            "emotional_subcategories": [
+              "inquisitive",
+              "wonder",
+              "exploration",
+              "fascination"
+            ],
+            "movie_tags": []
+          }
+        ],
+        "desired_experiences": [
+          {
+            "experience": "suspenseful",
+            "related_emotions": [
+              "fear",
+              "excitement"
+            ],
+            "movie_tags": [],
+            "search_keywords": [
+              "suspense",
+              "tension",
+              "anticipation",
+              "unexpected twists",
+              "edge of seat"
+            ]
+          },
+          {
+            "experience": "psychological_thriller",
+            "related_emotions": [
+              "fear",
+              "excitement"
+            ],
+            "movie_tags": [
+              "suspense",
+              "psychological_tension",
+              "mystery",
+              "paranoia",
+              "mind_games"
+            ],
+            "search_keywords": [
+              "suspense",
+              "psychological tension",
+              "mystery",
+              "paranoia",
+              "mind games"
+            ]
+          },
+          {
+            "experience": "mind_bending",
+            "related_emotions": [
+              "excitement",
+              "curiosity"
+            ],
+            "movie_tags": [
+              "complex_story",
+              "unexpected_twist",
+              "psychological",
+              "reality",
+              "perception"
+            ],
+            "search_keywords": [
+              "complex story",
+              "plot twists",
+              "unpredictable",
+              "psychological puzzle",
+              "reality bending"
+            ]
+          }
+        ],
+        "recommendation_tags": [
+          "psychological_thriller",
+          "horror",
+          "suspense",
+          "survival",
+          "mystery",
+          "adventure",
+          "thriller",
+          "action",
+          "mind_bending",
+          "fast_paced",
+          "psychological_tension",
+          "paranoia",
+          "mind_games",
+          "complex_story",
+          "unexpected_twist",
+          "psychological",
+          "reality",
+          "perception"
+        ],
+        "emotion_direction": "EXPLORE",
+        "recommendation_strategy": "explore_emotional_experience"
+      },
+      "mood_strategy": {
+        "strategy": "explore_emotional_experience",
+        "description": "Recommend movies that provide the particular emotional experience the user wants to explore.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [
+          "fear",
+          "excitement",
+          "curiosity"
+        ],
+        "desired_experiences": [
+          "suspenseful",
+          "psychological_thriller",
+          "mind_bending"
+        ],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "emotion_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "fear",
+          "excitement",
+          "curiosity"
+        ],
+        "desired_experiences": [
+          "suspenseful",
+          "psychological_thriller",
+          "mind_bending"
+        ],
+        "target_emotion": null,
+        "emotion_direction": "EXPLORE",
+        "intensity": 4,
+        "genres": [
+          "Thriller"
+        ],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "min_year": null,
+        "max_year": null,
+        "min_rating": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "fear",
+          "excitement",
+          "curiosity"
+        ],
+        "desired_experiences": [
+          "suspenseful",
+          "psychological_thriller",
+          "mind_bending"
+        ],
+        "target_emotion": null,
+        "emotion_direction": "EXPLORE",
+        "intensity": 4,
+        "genres": [
+          "Thriller"
+        ],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null
+      },
+      "classification": {
+        "request_type": "emotion_based",
+        "intent": "emotion_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [
+          "fear",
+          "excitement",
+          "curiosity"
+        ],
+        "desired_experiences": [
+          "suspenseful",
+          "psychological_thriller",
+          "mind_bending"
+        ],
+        "target_emotion": null,
+        "emotion_direction": "EXPLORE",
+        "recommendation_strategy": "explore_emotional_experience",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": null,
+      "intensity": 4
+    },
+    "total_retrieved": 200,
+    "total_filtered": 188,
+    "total_recommended": 10,
+    "recommendations": [
+      {
+        "id": 9944,
+        "title": "Wild Tales",
+        "original_title": null,
+        "release_year": 2014,
+        "language": "es",
+        "original_language": "es",
+        "overview": "Six deadly stories that explore the extremities of human behaviour involving distressed people seeking revenge.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Drama",
+          "Thriller",
+          "Comedy"
+        ],
+        "keywords": null,
+        "runtime": null,
+        "content_rating": null,
+        "rating": 7.8,
+        "vote_count": 2574,
+        "popularity": 19.015,
+        "poster_path": "https://image.tmdb.org/t/p/original/pvSty5MCAxdj8LlAEXCDfM1YNOl.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5342,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2225,
+          "genre": 0.8,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.7766,
+          "popularity": 0.5425,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 7605,
+        "title": "Basic Instinct",
+        "original_title": null,
+        "release_year": 1992,
+        "language": "en",
+        "original_language": "en",
+        "overview": "A violent police detective investigates a brutal murder that might involve a manipulative and seductive novelist.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Thriller",
+          "Mystery"
+        ],
+        "keywords": null,
+        "runtime": null,
+        "content_rating": null,
+        "rating": 6.9,
+        "vote_count": 2889,
+        "popularity": 35.979,
+        "poster_path": "https://image.tmdb.org/t/p/original/76Ts0yoHk8kVQj9MMnoMixhRWoh.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5339,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.234,
+          "genre": 0.85,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6885,
+          "popularity": 0.579,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 17456,
+        "title": "Hidden",
+        "original_title": "Hidden",
+        "release_year": 2015,
+        "language": "en",
+        "original_language": "en",
+        "overview": "A family takes refuge in a fallout shelter to avoid a dangerous outbreak.",
+        "storyline": null,
+        "tagline": "Fear will find you.",
+        "genres": [
+          "Thriller",
+          "Horror"
+        ],
+        "keywords": [
+          "helicopter",
+          "quarantine",
+          "nightmare",
+          "underground",
+          "shelter",
+          "flashback",
+          "outbreak",
+          "murder",
+          "virus",
+          "creepy doll"
+        ],
+        "runtime": 83,
+        "content_rating": null,
+        "rating": 6.8,
+        "vote_count": 865,
+        "popularity": 31.433,
+        "poster_path": "/oiNc4aTeaUMVNkxL0UWnezmKJgM.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5243,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2359,
+          "genre": 0.85,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6756,
+          "popularity": 0.5122,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 126011,
+        "title": "Ruined",
+        "original_title": "Ruined",
+        "release_year": 2023,
+        "language": "en",
+        "original_language": "en",
+        "overview": "When a woman seeks counseling to save her marriage, she has no idea that her therapist shares a secret past with her husband and is out for revenge. In this psychological thriller, no one can trust anyone, and one of them may not survive.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": 92,
+        "content_rating": null,
+        "rating": 6.9,
+        "vote_count": 5,
+        "popularity": 7.717,
+        "poster_path": "/xr4FFSLgb2sNglhrCdTcOoRA9bM.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.52,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2705,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6082,
+          "popularity": 0.1979,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 7783,
+        "title": "App",
+        "original_title": null,
+        "release_year": 2013,
+        "language": "nl",
+        "original_language": "nl",
+        "overview": "A young psychology student is drawn into the dark and fearful world of a diabolic and mysterious App that starts to terrorize her, distributing compromising photographs, videos and text messages about herself and delves deeper and deeper into her personal life, flawlessly exposing all of her deepest secrets.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": null,
+        "content_rating": null,
+        "rating": 5.1,
+        "vote_count": 57,
+        "popularity": 33.287,
+        "poster_path": "https://image.tmdb.org/t/p/original/mlJTIFUbTBCqpOuLltLC8nlqkvL.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5133,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.23,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5521,
+          "popularity": 0.3798,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 12142,
+        "title": "Unsane",
+        "original_title": null,
+        "release_year": 2018,
+        "language": "en",
+        "original_language": "en",
+        "overview": "A woman is involuntarily committed to a mental institution where she is confronted by her greatest fear.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Horror",
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": null,
+        "content_rating": null,
+        "rating": 6.3,
+        "vote_count": 1240,
+        "popularity": 14.473,
+        "poster_path": "https://image.tmdb.org/t/p/original/jvDBfavZASdKsJunu9VCAtXjLS2.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5095,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2297,
+          "genre": 0.85,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.6288,
+          "popularity": 0.4931,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 61743,
+        "title": "Shadow of Fear",
+        "original_title": "Shadow of Fear",
+        "release_year": 2004,
+        "language": "en",
+        "original_language": "en",
+        "overview": "When a young man accidentally kills someone, he is plunged into a rich man's world of blackmail, betrayal, adultery and ...murder.",
+        "storyline": null,
+        "tagline": "Tell someone your darkest secret and they own you.",
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": 88,
+        "content_rating": null,
+        "rating": 5.525,
+        "vote_count": 20,
+        "popularity": 5.009,
+        "poster_path": "/bTlzkGoE51C2ak3F3NcvpN0kfWk.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5076,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2354,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5864,
+          "popularity": 0.2419,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 51039,
+        "title": "Claustrofobia",
+        "original_title": "Claustrofobia",
+        "release_year": 2011,
+        "language": "nl",
+        "original_language": "nl",
+        "overview": "When Eva opens her eyes a young girl finds herself chained terrified for being abused. Her fears become reality in a way no one could ever imagine.",
+        "storyline": null,
+        "tagline": "His greatest fear became her ultimate nightmare.",
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": [
+          "kidnapping",
+          "dissection",
+          "captive woman"
+        ],
+        "runtime": 90,
+        "content_rating": null,
+        "rating": 5.517,
+        "vote_count": 30,
+        "popularity": 3.056,
+        "poster_path": "/4TF7i0tp5Y4KUlXof9sRby1UzIz.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.5061,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2343,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5819,
+          "popularity": 0.2417,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 147901,
+        "title": "Kin Dread",
+        "original_title": "Kin Dread",
+        "release_year": 2021,
+        "language": "en",
+        "original_language": "en",
+        "overview": "An anti-social sound designer with retrograde amnesia discovers a string of murders in his building but when the carnage triggers memories of his mysterious past, he races to stop the killer before losing those he loves most.",
+        "storyline": null,
+        "tagline": "There's nothing scarier than family.",
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": 94,
+        "content_rating": null,
+        "rating": 5.5,
+        "vote_count": 4,
+        "popularity": 2.726,
+        "poster_path": "/idRjgk0PvJBjlKN1gahRfi5LTym.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4968,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2288,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5963,
+          "popularity": 0.1462,
+          "story": 0.5
+        }
+      },
+      {
+        "id": 176255,
+        "title": "My Sweet Killer",
+        "original_title": "My Sweet Killer",
+        "release_year": 1999,
+        "language": "en",
+        "original_language": "en",
+        "overview": "Charlie is an introverted person getting out of prison. He feeds in an apartment and starts dreaming of the woman who died in this apartment. And his fantasies of this woman getting worse and worse.",
+        "storyline": null,
+        "tagline": null,
+        "genres": [
+          "Thriller"
+        ],
+        "keywords": null,
+        "runtime": 77,
+        "content_rating": null,
+        "rating": 3.5,
+        "vote_count": 3,
+        "popularity": 2.225,
+        "poster_path": "/hrdraP1LoiVbJHmEZbenyaxRvwm.jpg",
+        "emotional_experiences": null,
+        "primary_emotions": null,
+        "secondary_emotions": null,
+        "mood_tags": null,
+        "emotional_intensity": null,
+        "emotional_tone": null,
+        "ending_type": null,
+        "is_happy_ending": null,
+        "themes": null,
+        "streaming_providers": null,
+        "streaming_region": null,
+        "recommendation_score": 0.4952,
+        "score_breakdown": {
+          "experience": 0.5,
+          "emotion": 0.5,
+          "similarity": 0.2366,
+          "genre": 1.0,
+          "ending": 0.5,
+          "intensity": 0.5,
+          "rating": 0.5858,
+          "popularity": 0.1279,
+          "story": 0.5
+        }
+      }
+    ],
+    "quality_diagnostics": {
+      "result_count": 10,
+      "requested_count": 10,
+      "average_component_scores": {
+        "experience": 0.5,
+        "emotion": 0.5,
+        "similarity": 0.2358,
+        "genre": 0.935,
+        "ending": 0.5,
+        "intensity": 0.5,
+        "rating": 0.628,
+        "popularity": 0.3462,
+        "story": 0.5
+      },
+      "weak_components": [],
+      "duplicate_titles": [],
+      "warnings": [],
+      "is_complete": true
+    }
+  },
+  {
+    "experiment": "Romantic comedy",
+    "query": "I don't want thrillers anymore. Suggest romantic comedy movies with happy endings.",
+    "parsed_intent": "genre_based_recommendation",
+    "request_type": "genre_based",
+    "contextual_request": false,
+    "parsed_preferences": {
+      "intent": "genre_based_recommendation",
+      "request_type": "genre_based",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [],
+      "desired_experiences": [],
+      "target_emotion": null,
+      "emotion_direction": null,
+      "recommendation_strategy": "general_recommendation",
+      "genres": [
+        "Comedy",
+        "Romance"
+      ],
+      "language": null,
+      "story_preferences": [],
+      "ending_preference": "happy",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": null,
+      "max_year": null,
+      "min_rating": null,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": true,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "recommendation_tags": [],
+        "emotion_direction": null,
+        "recommendation_strategy": "match_genre_preferences"
+      },
+      "mood_strategy": {
+        "strategy": "general_recommendation",
+        "description": "Recommend movies using the user's available preferences and movie requirements.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [
+          "Comedy",
+          "Romance"
+        ],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": "happy",
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": true,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "min_year": null,
+        "max_year": null,
+        "min_rating": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [
+          "Comedy",
+          "Romance"
+        ],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": "happy",
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": true
+      },
+      "classification": {
+        "request_type": "genre_based",
+        "intent": "genre_based_recommendation",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "recommendation_strategy": "match_genre_preferences",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": null,
+      "intensity": null
+    },
+    "total_retrieved": 200,
+    "total_filtered": 0,
+    "total_recommended": 0,
+    "recommendations": [],
+    "quality_diagnostics": {
+      "result_count": 0,
+      "requested_count": 10,
+      "average_component_scores": {},
+      "weak_components": [],
+      "duplicate_titles": [],
+      "warnings": [
+        "fewer_results_than_requested"
+      ],
+      "is_complete": false
+    }
+  },
+  {
+    "experiment": "Contextual recommendation",
+    "query": "Based on our conversation, suggest three movies you think I would enjoy.",
+    "parsed_intent": "movie_search",
+    "request_type": "movie_search",
+    "contextual_request": true,
+    "parsed_preferences": {
+      "intent": "movie_search",
+      "request_type": "movie_search",
+      "current_emotion": null,
+      "current_emotions": [],
+      "desired_emotions": [],
+      "desired_experiences": [],
+      "target_emotion": null,
+      "emotion_direction": null,
+      "recommendation_strategy": "general_recommendation",
+      "genres": [
+        "Drama",
+        "Comedy"
+      ],
+      "language": [
+        "Hindi"
+      ],
+      "story_preferences": [],
+      "ending_preference": "any",
+      "duration_preference": null,
+      "release_year": null,
+      "min_year": null,
+      "max_year": null,
+      "min_rating": null,
+      "max_rating": null,
+      "min_runtime": null,
+      "max_runtime": null,
+      "content_rating": null,
+      "themes": [],
+      "keywords": [],
+      "streaming_providers": [],
+      "is_happy_ending": null,
+      "avoid": [],
+      "content_safety": {
+        "strict": false,
+        "exclude": []
+      },
+      "movie_title_query": null,
+      "movie_titles": [],
+      "needs_clarification": false,
+      "clarification_question": null,
+      "emotion_mapping": {
+        "current_emotion": {
+          "emotion": null,
+          "emotional_subcategories": [],
+          "movie_tags": []
+        },
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "recommendation_tags": [],
+        "emotion_direction": null,
+        "recommendation_strategy": "search_movies"
+      },
+      "mood_strategy": {
+        "strategy": "general_recommendation",
+        "description": "Recommend movies using the user's available preferences and movie requirements.",
+        "current_emotion": null,
+        "current_emotions": [],
+        "target_emotion": null,
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "raw_extraction": {
+        "intent": "movie_search",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null,
+        "themes": [],
+        "keywords": [],
+        "streaming_providers": [],
+        "min_year": null,
+        "max_year": null,
+        "min_rating": null,
+        "max_rating": null,
+        "min_runtime": null,
+        "max_runtime": null,
+        "content_rating": null
+      },
+      "latest_extraction": {
+        "intent": "movie_search",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "intensity": null,
+        "genres": [],
+        "language": null,
+        "story_preferences": [],
+        "ending_preference": null,
+        "duration_preference": null,
+        "release_year": null,
+        "avoid": [],
+        "content_safety": {
+          "strict": false,
+          "exclude": []
+        },
+        "movie_title_query": null,
+        "movie_titles": [],
+        "confidence": 0.65,
+        "clarification_needed": false,
+        "clarification_question": null,
+        "is_happy_ending": null
+      },
+      "classification": {
+        "request_type": "movie_search",
+        "intent": "movie_search",
+        "current_emotion": null,
+        "current_emotions": [],
+        "desired_emotions": [],
+        "desired_experiences": [],
+        "target_emotion": null,
+        "emotion_direction": null,
+        "recommendation_strategy": "search_movies",
+        "needs_clarification": false,
+        "clarification_question": null
+      },
+      "requested_count": 3,
+      "intensity": null
+    },
+    "total_retrieved": 200,
+    "total_filtered": 0,
+    "total_recommended": 0,
+    "recommendations": [],
+    "quality_diagnostics": {
+      "result_count": 0,
+      "requested_count": 3,
+      "average_component_scores": {},
+      "weak_components": [],
+      "duplicate_titles": [],
+      "warnings": [
+        "fewer_results_than_requested"
+      ],
+      "is_complete": false
+    }
+  }
+]

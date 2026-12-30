@@ -2,7 +2,9 @@ import pytest
 from app.chatbot import chat
 
 
-def test_empty_database_returns_no_results_without_gemini(monkeypatch):
+def test_empty_database_uses_gemini_only_for_clarification(monkeypatch):
+    captured = {}
+
     monkeypatch.setattr(
         chat,
         "get_recommendations",
@@ -13,10 +15,15 @@ def test_empty_database_returns_no_results_without_gemini(monkeypatch):
         },
     )
 
-    def unexpected_gemini_call(*args, **kwargs):
-        pytest.fail("Gemini must not generate replacement recommendations.")
+    def mock_gemini(prompt):
+        captured["prompt"] = prompt
+        return (
+            "I couldn't find a suitable match in the FeelFlix database. "
+            "Would you prefer to keep the happy-ending requirement "
+            "or broaden the genre?"
+        )
 
-    monkeypatch.setattr(chat, "generate_response", unexpected_gemini_call)
+    monkeypatch.setattr(chat, "generate_response", mock_gemini)
 
     result = chat._process_recommendation_request(
         user_message="Suggest an emotional movie",
@@ -24,8 +31,10 @@ def test_empty_database_returns_no_results_without_gemini(monkeypatch):
     )
 
     assert result["recommendations"] == []
-    assert "couldn't find movies" in result["response"].lower()
     assert "database" in result["response"].lower()
+    assert "clarification" not in result["response"].lower() or result["response"]
+    assert "Do not invent" in captured["prompt"]
+    assert "Do not invent, name, or recommend any movie" in captured["prompt"]
 
 
 def test_database_error_does_not_trigger_gemini(monkeypatch):
@@ -213,6 +222,25 @@ def test_resolve_movie_information_without_pronouns():
             context,
         )
         assert result == "Dangal", question
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Who directed Dangal?",
+        "Who are the main actors in Dangal?",
+        "What is the runtime of Dangal?",
+        "What is the rating of Dangal?",
+        "What is the plot of Dangal?",
+        "Tell me about the ending of Dangal.",
+        "How long is Dangal?",
+        "When was Dangal released?",
+        "What language is Dangal in?",
+        "Is Dangal based on a true story?",
+    ],
+)
+def test_extract_movie_title_from_specific_questions(question):
+    assert chat._extract_movie_title(question) == "Dangal"
 
 
 def test_invalid_position_does_not_select_a_movie():
@@ -675,6 +703,58 @@ def test_watch_providers_without_tmdb_id(monkeypatch):
     assert "regions=IN" in calls[1].full_url
 
 
+
+def test_watch_providers_uses_database_release_year(monkeypatch):
+    import json
+
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
+    monkeypatch.setattr(chat.settings, "WATCH_PROVIDER_REGION", "IN")
+
+    responses = [
+        {
+            "title_results": [
+                {"id": 111, "name": "Dangal", "type": "movie", "year": 2014},
+                {"id": 222, "name": "Dangal", "type": "movie", "year": 2016},
+            ]
+        },
+        [
+            {
+                "name": "Netflix",
+                "type": "sub",
+                "region": "IN",
+            }
+        ],
+    ]
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.data).encode("utf-8")
+
+    calls = []
+
+    def fake_urlopen(request, timeout):
+        calls.append(request)
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(chat, "urlopen", fake_urlopen)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "release_year": 2016,
+    })
+
+    assert "Netflix" in result
+    assert "title/222/sources/" in calls[1].full_url
+
 def test_watch_providers_without_api_key(monkeypatch):
     monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "")
 
@@ -752,6 +832,59 @@ def test_watch_providers_api_failure(monkeypatch):
 
     assert "couldn't check streaming availability" in result
 
+
+
+def test_watch_providers_ignores_malformed_source_records(monkeypatch):
+    import json
+
+    monkeypatch.setattr(chat.settings, "WATCHMODE_API_KEY", "test-key")
+    monkeypatch.setattr(chat.settings, "WATCH_PROVIDER_REGION", "IN")
+
+    responses = [
+        {
+            "title_results": [{
+                "id": 123,
+                "tmdb_id": 1,
+                "tmdb_type": "movie",
+                "type": "movie",
+                "year": 2016,
+            }]
+        },
+        [
+            None,
+            "invalid",
+            {},
+            {"name": "Unknown Provider", "type": "invalid", "region": "IN"},
+            {"name": "Netflix", "type": "sub", "region": "IN"},
+        ],
+    ]
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps(self.data).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        return FakeResponse(responses.pop(0))
+
+    monkeypatch.setattr(chat, "urlopen", fake_urlopen)
+
+    result = chat._get_movie_watch_providers({
+        "title": "Dangal",
+        "tmdb_id": 1,
+        "year": 2016,
+    })
+
+    assert "Netflix" in result
+    assert "Unknown Provider" not in result
 
 def test_movie_comparison_uses_database_records(monkeypatch):
     comparison_calls = []
@@ -1148,3 +1281,127 @@ def test_mood_direction_confirmation_requires_the_matching_question():
     }
 
     assert not chat._is_mood_direction_confirmation("yes please", context)
+
+
+@pytest.mark.parametrize(
+    ("question", "expected_title"),
+    [
+        ("Is Dangal on Netflix?", "Dangal"),
+        ("Dangal is streaming where?", "Dangal"),
+        ("Tell me where I can watch Dangal.", "Dangal"),
+        ("Streaming platforms for Dangal?", "Dangal"),
+        ("Can I watch Dangal on Prime Video?", "Dangal"),
+    ],
+)
+def test_watch_provider_additional_question_phrases(question, expected_title):
+    assert chat._is_watch_provider_request(question) is True
+    assert chat._extract_watch_provider_movie_details(question) == (
+        expected_title,
+        None,
+    )
+
+
+def test_standalone_watch_request_uses_database_movie(monkeypatch):
+    movie = {
+        "id": 102,
+        "title": "Dangal",
+        "release_year": 2016,
+    }
+    lookup_calls = []
+    provider_calls = []
+
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_details",
+        lambda title: lookup_calls.append(title) or {"movie": movie},
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_single_movie_record",
+        lambda result: result.get("movie"),
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_watch_providers",
+        lambda selected: provider_calls.append(selected) or "Available on Netflix.",
+    )
+
+    result = chat.process_chat_message("Where can I watch Dangal?")
+
+    assert result["success"] is True
+    assert result["response"] == "Available on Netflix."
+    assert lookup_calls == ["Dangal"]
+    assert provider_calls == [movie]
+    assert result["conversation_context"]["selected_movie"]["title"] == "Dangal"
+
+
+def test_year_specific_watch_request_uses_year_lookup(monkeypatch):
+    movie = {
+        "id": 102,
+        "title": "Dangal",
+        "release_year": 2016,
+    }
+    year_lookup_calls = []
+    provider_calls = []
+
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_details_by_year",
+        lambda title, year: (
+            year_lookup_calls.append((title, year)) or {"movie": movie}
+        ),
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_single_movie_record",
+        lambda result: result.get("movie"),
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_watch_providers",
+        lambda selected: provider_calls.append(selected) or "Available on Netflix.",
+    )
+
+    result = chat.process_chat_message(
+        "Where can I watch Dangal (2016)?"
+    )
+
+    assert result["success"] is True
+    assert result["response"] == "Available on Netflix."
+    assert year_lookup_calls == [("Dangal", 2016)]
+    assert provider_calls == [movie]
+
+
+def test_ambiguous_watch_request_asks_user_to_choose(monkeypatch):
+    matches = [
+        {"title": "Dangal", "release_year": 2016},
+        {"title": "Dangal", "release_year": 2020},
+    ]
+    provider_calls = []
+
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_details",
+        lambda title: {
+            "multiple_matches": True,
+            "matches": matches,
+        },
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_single_movie_record",
+        lambda result: None,
+    )
+    monkeypatch.setattr(
+        chat,
+        "_get_movie_watch_providers",
+        lambda movie: provider_calls.append(movie) or "Unexpected",
+    )
+
+    result = chat.process_chat_message("Where can I watch Dangal?")
+
+    assert result["success"] is True
+    assert "multiple matches" in result["response"].lower()
+    assert "2016" in result["response"]
+    assert "2020" in result["response"]
+    assert provider_calls == []

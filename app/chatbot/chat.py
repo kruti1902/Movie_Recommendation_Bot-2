@@ -182,6 +182,14 @@ def _format_statistics_response(statistics):
 # --------------------------------------------------
 
 MOVIE_DETAILS_PATTERNS = (
+    r"^who\s+(?:directed|is the director of|stars in|is starring in)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
+    r"^who\s+are\s+(?:the\s+)?(?:main\s+)?(?:actors|cast)\s+(?:of|in)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
+    r"^what(?: is|'s)\s+(?:the\s+)?(?:director|cast|main actors|story|plot|runtime|duration|rating|genre|release year|release date|year|language|ending|producer|writer|music|soundtrack)\s+(?:of|for|in)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
+    r"^(?:tell me about|explain|describe)\s+(?:the\s+)?(?:story|plot|ending|cast|characters|director|actors)\s+(?:of|in)\s+(.+?)[?.!]*$",
+    r"^how long is\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
+    r"^when was\s+(.+?)\s+released[?.!]*$",
+    r"^what language is\s+(.+?)\s+in[?.!]*$",
+    r"^is\s+(.+?)\s+(?:based on a true story|a true story)[?.!]*$",
     r"^(?:tell me about|details about|details of|information about|info about|know about)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
     r"^(?:what is|what's|describe)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
     r"^(?:show me|find)\s+(?:the details of|details about)\s+(?:the movie\s+|movie\s+|film\s+)?(.+?)[?.!]*$",
@@ -222,9 +230,14 @@ def _is_watch_provider_request(user_message):
         "provider",
     )
 
+    has_availability_term = (
+        any(term in message for term in availability_terms)
+        or message.startswith(("is ", "are "))
+    )
+
     return (
         any(term in message for term in streaming_terms)
-        and any(term in message for term in availability_terms)
+        and has_availability_term
     )
 
 
@@ -244,6 +257,10 @@ def _extract_watch_provider_movie_details(user_message):
         r'^where\s+is\s+(.+?)\s+streaming\b.*$',
         r'^(?:check|find|tell|show)\s+(?:me\s+)?(?:where\s+to\s+watch|where\s+to\s+stream)\s+(.+)$',
         r'^(?:check|find|tell|show)\s+(?:me\s+)?(?:the\s+)?(?:ott|streaming)\s+(?:availability\s+)?for\s+(.+)$',
+        r'^is\s+(.+?)\s+on\s+(?:netflix|prime video|amazon prime|amazon|hotstar|disney\+?|jio cinema|zee5)\b.*$',
+        r'^(.+?)\s+is\s+(?:streaming|available)\s+where\s*\??$',
+        r'^(?:tell|show|find|check)\s+me\s+where\s+(?:i|we)\s+can\s+(?:watch|stream)\s+(.+)$',
+        r'^(?:streaming|ott)\s+platforms?\s+for\s+(.+)$',
     )
 
     candidate = None
@@ -450,8 +467,13 @@ def _resolve_movie_reference(user_message, conversation_context):
         r"^who\s+(?:directed|is the director of|is the director)\b",
         r"^who\s+are\s+the\s+(?:main\s+)?actors\b",
         r"^who\s+is\s+in\b",
-        r"^(?:what is|what's)\s+the\s+(?:director|cast|story|runtime|rating|genre|release year|language)\b",
-        r"^(?:tell me about|explain)\s+the\s+(?:story|ending|cast)\b",
+        r"^(?:what is|what's)\s+the\s+(?:director|cast|main actors|story|plot|runtime|duration|rating|genre|release year|release date|year|language|ending|producer|writer|music|soundtrack)\b",
+        r"^(?:tell me about|explain|describe)\s+the\s+(?:story|plot|ending|cast|characters|director|actors)\b",
+        r"^how long is\b",
+        r"^when was it released\b",
+        r"^what language is it in\b",
+        r"^is it based on a true story\b",
+        r"^what happens in it\b",
     )
 
     if (
@@ -1102,7 +1124,7 @@ def _get_movie_watch_providers(movie):
     title = title.strip()
     tmdb_id = movie.get("tmdb_id")
 
-    expected_year = movie.get("year")
+    expected_year = movie.get("year") or movie.get("release_year")
     if not expected_year:
         release_date = movie.get("release_date")
         if isinstance(release_date, str) and len(release_date) >= 4:
@@ -1364,6 +1386,66 @@ def _enrich_movie_with_tmdb(movie):
         return movie
 
 
+def _generate_empty_recommendation_response(user_message, parsed_query):
+    """Explain empty database results conversationally without inventing movies."""
+
+    preferences = json.dumps(
+        parsed_query if isinstance(parsed_query, dict) else {},
+        ensure_ascii=False,
+        default=str,
+    )
+
+    prompt = f"""
+You are FeelFlix, a helpful and empathetic movie recommendation assistant.
+
+The user's request was processed by the FeelFlix PostgreSQL recommendation
+pipeline, but the database returned zero matching movies.
+
+USER'S ORIGINAL REQUEST:
+{user_message}
+
+PARSED USER PREFERENCES:
+{preferences}
+
+Your task is to respond naturally and help the conversation continue.
+
+STRICT RULES:
+- Do not invent, name, or recommend any movie.
+- Do not claim that a movie exists in the FeelFlix database.
+- Do not pretend recommendations were found.
+- Acknowledge the user's actual mood and emotional requirements.
+- Briefly explain that no suitable database matches were found.
+- Identify the most restrictive or potentially conflicting preferences,
+  if they can reasonably be identified.
+- Ask one useful, specific clarification question.
+- Where appropriate, suggest relaxing one preference while preserving
+  the user's main emotional intention.
+- Do not ask the user to abandon important safety or content restrictions.
+- Be warm, concise, natural and conversational.
+- Do not expose internal implementation details.
+
+Respond directly to the user.
+"""
+
+    try:
+        response = generate_response(prompt)
+
+        if not isinstance(response, str) or not response.strip():
+            raise ValueError("Gemini returned an empty recovery response.")
+
+        return response.strip()
+
+    except Exception:
+        logger.exception("Gemini empty-recommendation response failed.")
+
+        return (
+            "I couldn't find a suitable match in the FeelFlix database "
+            "for all your preferences. Which requirement would you be "
+            "most comfortable relaxing while keeping your main mood "
+            "and viewing experience intact?"
+        )
+
+
 def _generate_gemini_movie_explanation(user_message, requested_title, movie):
     """Explain a movie using PostgreSQL and verified TMDB information."""
 
@@ -1390,14 +1472,17 @@ USER'S ORIGINAL QUESTION:
 Explain the movie in natural, clear, engaging language.
 
 Instructions:
-- Use only the supplied PostgreSQL and TMDB information.
-- Do not claim TMDB information came from PostgreSQL.
+- Treat supplied PostgreSQL information as the primary source.
+- Use TMDB information only as supplementary information.
+- Do not claim TMDB or Gemini information came from PostgreSQL.
 - You may explain themes and emotional aspects supported by the
   available information.
-- Do not invent plot events, cast members, ratings, release dates,
-  awards, or other facts.
-- If a requested detail is missing, say it is not available in
-  the database.
+- If the user asks for a detail that is missing from PostgreSQL
+  and TMDB, you may answer using your general movie knowledge.
+- Clearly identify such information as AI-generated and not
+  verified against the FeelFlix database.
+- Do not invent facts. If you are uncertain, clearly say so.
+- Never replace or contradict information supplied by PostgreSQL.
 - Answer the user's actual question.
 - Do not recommend other movies unless requested.
 - Do not simply repeat the database fields as a list.
@@ -1984,10 +2069,9 @@ def _process_recommendation_request(
         logger.info(
             "Database pipeline succeeded but returned no recommendations."
         )
-        explanation = (
-            "I couldn't find movies matching your request in the "
-            "FeelFlix database. Try changing your preferences or "
-            "relaxing some filters."
+        explanation = _generate_empty_recommendation_response(
+            user_message=user_message,
+            parsed_query=parsed_query,
         )
     else:
         explanation = generate_recommendation_response(
