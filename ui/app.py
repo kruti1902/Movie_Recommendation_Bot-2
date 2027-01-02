@@ -32,6 +32,7 @@ from ui.utils.api_client import (
 )
 
 from ui.components.movie_cards import display_movie_cards
+from ui.components.cinematic.movie_page import display_cinematic_movie_page
 from ui.components.chat_interface import display_chat_message
 
 
@@ -62,6 +63,9 @@ if "conversation_id" not in st.session_state:
 
 if "recommendations" not in st.session_state:
     st.session_state.recommendations = []
+
+if "selected_movie_detail" not in st.session_state:
+    st.session_state.selected_movie_detail = None
 
 if "selected_language" not in st.session_state:
     st.session_state.selected_language = "Any"
@@ -910,50 +914,66 @@ st.html("""
 
 
 # --------------------------------------------------
-# WELCOME MESSAGE
+# MOVIE DETAIL PAGE / CHAT VIEW
 # --------------------------------------------------
 
-if not st.session_state.messages:
+if st.session_state.selected_movie_detail:
 
-    st.html("""
-    <div class="ff-welcome">
+    if st.button("← Back to Chat", key="back_to_chat"):
+        st.session_state.selected_movie_detail = None
+        st.rerun()
 
-        <strong>👋 Welcome to FeelFlix!</strong>
-        <br><br>
-
-        I'm your personal movie companion.
-
-        Tell me how you're feeling, what kind of story you
-        want, or simply name a movie you are curious about.
-
-        <br><br>
-
-        💬 <strong>For example:</strong>
-        <br>
-
-        "I'm feeling sad and anxious. I want something
-        comforting and hopeful."
-
-    </div>
-    """)
-
-
-# --------------------------------------------------
-# DISPLAY CHAT HISTORY
-# --------------------------------------------------
-
-for message in st.session_state.messages:
-
-    display_chat_message(
-        role=message["role"],
-        content=message["content"],
+    display_cinematic_movie_page(
+        st.session_state.selected_movie_detail
     )
 
-    if message.get("recommendations"):
+else:
 
-        display_movie_cards(
-            message["recommendations"]
+    # --------------------------------------------------
+    # WELCOME MESSAGE
+    # --------------------------------------------------
+
+    if not st.session_state.messages:
+
+        st.html("""
+        <div class="ff-welcome">
+
+            <strong>👋 Welcome to FeelFlix!</strong>
+            <br><br>
+
+            I'm your personal movie companion.
+
+            Tell me how you're feeling, what kind of story you
+            want, or simply name a movie you are curious about.
+
+            <br><br>
+
+            💬 <strong>For example:</strong>
+            <br>
+
+            "I'm feeling sad and anxious. I want something
+            comforting and hopeful."
+
+        </div>
+        """)
+
+
+    # --------------------------------------------------
+    # DISPLAY CHAT HISTORY
+    # --------------------------------------------------
+
+    for message in st.session_state.messages:
+
+        display_chat_message(
+            role=message["role"],
+            content=message["content"],
         )
+
+        if message.get("recommendations"):
+
+            display_movie_cards(
+                message["recommendations"]
+            )
 
 
 # --------------------------------------------------
@@ -1072,15 +1092,24 @@ if user_input:
                     [],
                 )
 
+                movie_result = result.get("movie_result")
+
+                is_direct_movie = (
+                    isinstance(movie_result, dict)
+                    and bool(movie_result.get("title"))
+                    and not movie_result.get("multiple_matches")
+                    and not recommendations
+                )
+
                 st.markdown(assistant_message)
 
-                # Display movie recommendations
+                # Direct movie search opens the detail page.
+                if is_direct_movie:
+                    st.session_state.selected_movie_detail = movie_result
 
-                if recommendations:
-
-                    display_movie_cards(
-                        recommendations
-                    )
+                # Mood-based recommendations retain existing cards.
+                elif recommendations:
+                    display_movie_cards(recommendations)
 
                 # Update conversation context
 
@@ -1104,6 +1133,9 @@ if user_input:
                     "content": assistant_message,
                     "recommendations": recommendations,
                 })
+
+                if is_direct_movie:
+                    st.rerun()
 
             # --------------------------------------------------
             # BACKEND ERROR RESPONSE

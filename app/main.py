@@ -387,6 +387,10 @@ def chat(request: ChatRequest):
             "database_result"
         )
 
+        movie_result = result.get(
+            "movie_result"
+        )
+
         conversation_context = result.get(
             "conversation_context",
             conversation_context,
@@ -437,6 +441,8 @@ def chat(request: ChatRequest):
             "recommendation_result": recommendation_result,
 
             "database_result": database_result,
+
+            "movie_result": movie_result,
 
             "emotion_analysis": get_emotion_analysis(
                 parsed_query

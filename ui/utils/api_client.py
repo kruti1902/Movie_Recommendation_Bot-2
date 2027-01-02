@@ -30,7 +30,7 @@ STREAMLIT_APP_URL = (
 LOCAL_API_BASE_URL = "http://127.0.0.1:8000"
 
 CLOUDFLARE_API_BASE_URL = (
-    "https://albums-shapes-campbell-catch.trycloudflare.com"
+    "https://growth-structures-dance-furnishings.trycloudflare.com"
 )
 
 
@@ -59,9 +59,9 @@ def get_api_base_url():
     elif environment_url:
         api_url = environment_url
 
-    # Local default.
+    # Local development default.
     else:
-        api_url = CLOUDFLARE_API_BASE_URL
+        api_url = LOCAL_API_BASE_URL
 
     api_url = api_url.rstrip("/")
 

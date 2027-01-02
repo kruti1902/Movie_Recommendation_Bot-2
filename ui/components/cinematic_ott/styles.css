@@ -1,0 +1,470 @@
+.ff-ott{--bg:#1b1917;--panel:#ffffff0f;--line:#ffffff2b;--text:#f5f3f0;--mute:#bbb5ae;--gold:#f5c518;--blue:#6ea8ff;position:relative;isolation:isolate;overflow:hidden;background:var(--bg);color:var(--text);padding:clamp(14px,4vw,48px);border-radius:14px;font-family:Roboto,system-ui,sans-serif;line-height:1.55}
+.ff-ott *{box-sizing:border-box}
+.ff-ott h1,.ff-ott h2,.ff-ott h3{color:var(--text);font-family:inherit;padding:0;margin:0 0 10px;font-weight:500}
+.ff-ott h1{font-size:clamp(30px,5vw,54px);font-weight:400;line-height:1.1;overflow-wrap:anywhere}
+.ff-ott .ff-glow{position:absolute;inset:0 0 auto;height:820px;z-index:-1;background:center/cover;filter:blur(60px);opacity:.3;mask-image:linear-gradient(#000 40%,transparent)}
+.ff-ott .ff-glow span{display:none}
+.ff-ott header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;margin-bottom:14px}
+.ff-ott ul{list-style:none;display:flex;flex-wrap:wrap;gap:6px 16px;padding:0;margin:0}
+.ff-ott li{margin:0}
+.ff-ott .ff-meta{color:var(--mute)}
+.ff-ott .ff-ratings{display:flex;gap:28px}
+.ff-ott .ff-ratings small{display:block;color:var(--mute)}
+.ff-ott .ff-ratings b{font-size:22px}
+.ff-ott .ff-ratings span{color:var(--gold)}
+.ff-ott .ff-stage{display:grid;grid-template-columns:minmax(0,27%) minmax(0,1fr);gap:6px}
+.ff-ott .ff-poster,.ff-ott .ff-backdrop,.ff-ott .ff-face,.ff-ott .ff-cover,.ff-ott .ff-logo{display:grid;place-items:center;background:#35312d center/cover no-repeat;border-radius:10px;overflow:hidden}
+.ff-ott [style*=background-image]>span{visibility:hidden}
+.ff-ott [role=img]>span{font-size:40px;color:var(--mute)}
+.ff-ott .ff-poster{aspect-ratio:2/3}
+.ff-ott .ff-screen{position:relative;min-height:100%}
+.ff-ott .ff-backdrop{position:absolute;inset:0;background-position:center 25%}
+.ff-ott .ff-screen:after{content:"";position:absolute;inset:40% 0 0;background:linear-gradient(transparent,#000d);border-radius:0 0 10px 10px}
+.ff-ott a.ff-play{position:absolute;z-index:1;left:22px;bottom:20px;display:flex;align-items:center;gap:14px;color:#fff;text-decoration:none;font-size:20px}
+.ff-ott .ff-play i{display:grid;place-items:center;width:62px;height:62px;border:3px solid #fff;border-radius:50%;font-style:normal;transition:.2s}
+.ff-ott .ff-play:hover i{color:var(--gold);border-color:var(--gold)}
+.ff-ott .ff-play small{display:block;font-size:12px;color:var(--mute)}
+.ff-ott .ff-chips{gap:10px;margin:22px 0 14px}
+.ff-ott .ff-chips li{border:1px solid var(--line);border-radius:30px;padding:5px 18px}
+.ff-ott .ff-tagline{font-style:italic;color:var(--mute)}
+.ff-ott p{max-width:75ch}
+.ff-ott .ff-lead+p,.ff-ott .ff-lead~p{border-top:1px solid var(--line);padding-top:12px;max-width:none}
+.ff-ott .ff-actions{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 30px}
+.ff-ott a.ff-btn{display:inline-block;background:var(--gold);color:#111;font-weight:600;padding:11px 24px;border-radius:30px;text-decoration:none}
+.ff-ott a.ff-alt{background:var(--panel);color:var(--blue)}
+.ff-ott a.ff-btn:hover{filter:brightness(1.2)}
+.ff-ott a:focus-visible,.ff-ott input:focus-visible+label{outline:3px solid var(--blue);outline-offset:2px}
+.ff-ott .ff-tabs{display:flex;flex-wrap:wrap;column-gap:22px;scroll-margin-top:70px}
+.ff-ott .ff-tabs input{position:absolute;opacity:0;width:1px;height:1px}
+.ff-ott .ff-tabs label{cursor:pointer;padding:10px 0;border-bottom:3px solid transparent;color:var(--mute)}
+.ff-ott .ff-tabs input:checked+label{color:var(--text);border-color:var(--gold)}
+.ff-ott .ff-tabs section{display:none;order:1;width:100%;min-width:0;padding-top:24px;border-top:1px solid var(--line)}
+.ff-ott .ff-tabs input:checked+label+section{display:block}
+.ff-ott dl>div{display:grid;grid-template-columns:150px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.ff-ott dt{font-weight:600}
+.ff-ott dd{margin:0}
+.ff-ott .ff-rail{display:flex;gap:14px;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:12px}
+.ff-ott .ff-rail>*{flex:0 0 150px;scroll-snap-align:start;margin:0}
+.ff-ott .ff-face{aspect-ratio:3/4}
+.ff-ott .ff-cover{aspect-ratio:1}
+.ff-ott small,.ff-ott em,.ff-ott cite{display:block;color:var(--mute);font-size:13px}
+.ff-ott a.ff-text{color:var(--blue)}
+.ff-ott blockquote{margin:12px 0;padding:14px 18px;background:var(--panel);border-radius:8px}
+.ff-ott .ff-score{display:inline-block;width:160px;margin-right:24px}
+.ff-ott .ff-score b{font-size:32px}
+.ff-ott .ff-score>i{display:block;height:6px;background:var(--line)}
+.ff-ott .ff-score>i>i{display:block;height:100%;background:var(--gold)}
+.ff-ott .ff-watch{margin-top:36px;scroll-margin-top:70px}
+.ff-ott .ff-provider{background:var(--panel);border-radius:12px;padding:12px;text-align:center}
+.ff-ott .ff-logo{width:72px;height:72px;margin:0 auto 8px}
+.ff-ott .ff-provider a.ff-btn{margin-top:8px;padding:7px 14px}
+.ff-ott .ff-empty{color:var(--mute);background:var(--panel);padding:18px;border-radius:8px}
+@media(max-width:640px){.ff-ott .ff-stage{grid-template-columns:1fr}.ff-ott .ff-poster{width:55%;margin:auto;order:2}.ff-ott .ff-screen{min-height:0;aspect-ratio:16/10}.ff-ott .ff-tabs{flex-wrap:wrap;column-gap:16px}.ff-ott dl>div{grid-template-columns:1fr;gap:0}}
+@media(prefers-reduced-motion:reduce){.ff-ott *{transition:none!important}}
+
+/* FeelFlix branded streaming provider cards */
+.ff-ott .ff-provider-branded{
+    flex:0 0 165px;
+    min-width:165px;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:8px;
+    padding:16px 12px;
+    border:1px solid var(--line);
+    transition:transform .2s,border-color .2s;
+}
+.ff-ott .ff-provider-branded:hover{
+    transform:translateY(-3px);
+    border-color:var(--gold);
+}
+.ff-ott .ff-brand-mark{
+    width:68px;
+    height:68px;
+    display:grid;
+    place-items:center;
+    border-radius:16px;
+    font-size:22px;
+    font-weight:800;
+    letter-spacing:-1px;
+    background:#292929;
+    color:white;
+}
+.ff-ott .ff-brand-netflix{
+    background:#e50914;
+    font-size:46px;
+    font-family:Arial,sans-serif;
+}
+.ff-ott .ff-brand-prime{
+    background:#172b49;
+    color:#55c9ff;
+    font-size:17px;
+}
+.ff-ott .ff-brand-amazon{
+    background:#172b49;
+    color:#ffad35;
+    font-size:15px;
+}
+.ff-ott .ff-brand-hotstar{
+    background:#18254a;
+    color:#80aaff;
+    font-size:14px;
+}
+.ff-ott .ff-brand-apple{
+    background:#292929;
+    color:white;
+    font-size:25px;
+}
+.ff-ott .ff-brand-generic{
+    background:#35312d;
+}
+.ff-ott .ff-provider-detail{
+    text-align:center;
+}
+.ff-ott .ff-provider-branded a.ff-btn{
+    margin-top:5px;
+    padding:8px 12px;
+    font-size:12px;
+}
+
+/* Compact clickable OTT provider icons */
+.ff-ott .ff-provider-icon-row{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:14px;
+    padding:8px 0 16px;
+}
+
+.ff-ott a.ff-provider-icon{
+    width:58px;
+    height:58px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:9px;
+    border:1px solid var(--line);
+    border-radius:14px;
+    background:var(--panel);
+    transition:transform .2s,border-color .2s;
+}
+
+.ff-ott a.ff-provider-icon:hover{
+    transform:translateY(-3px);
+    border-color:var(--gold);
+}
+
+.ff-ott .ff-provider-icon img{
+    width:100%;
+    height:100%;
+    object-fit:contain;
+    border-radius:8px;
+}
+
+.ff-ott .ff-provider-icon-group h3{
+    margin:12px 0 4px;
+    font-size:14px;
+    color:var(--mute);
+}
+
+
+/* FeelFlix premium horizontal OTT strips */
+.ff-ott .ff-provider-premium-strip{
+    background:linear-gradient(135deg,#191c27,#222634);
+    border:1px solid rgba(255,255,255,.09);
+    border-radius:14px;
+    padding:16px 18px;
+    margin:12px 0;
+}
+
+.ff-ott .ff-provider-premium-strip h3{
+    margin:0 0 13px;
+    color:var(--mute);
+    font-size:12px;
+    font-weight:700;
+    letter-spacing:1.2px;
+    text-transform:uppercase;
+}
+
+.ff-ott .ff-provider-premium-strip .ff-provider-icon-row{
+    display:flex;
+    flex-direction:row;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:12px;
+    padding:0;
+}
+
+.ff-ott .ff-provider-premium-strip a.ff-provider-icon{
+    width:auto;
+    height:auto;
+    min-width:155px;
+    max-width:240px;
+    min-height:66px;
+    display:flex;
+    flex-direction:row;
+    align-items:center;
+    justify-content:flex-start;
+    gap:12px;
+    padding:10px 13px;
+    border:1px solid rgba(255,255,255,.10);
+    border-radius:11px;
+    background:rgba(255,255,255,.045);
+    text-decoration:none;
+    transition:background .2s,border-color .2s,transform .2s;
+}
+
+.ff-ott .ff-provider-premium-strip a.ff-provider-icon:hover{
+    background:rgba(255,255,255,.09);
+    border-color:var(--gold);
+    transform:translateY(-2px);
+}
+
+.ff-ott .ff-provider-premium-strip .ff-provider-icon img{
+    width:38px;
+    height:38px;
+    flex:0 0 38px;
+    object-fit:contain;
+    border-radius:8px;
+}
+
+.ff-ott .ff-provider-copy{
+    display:flex;
+    flex-direction:column;
+    gap:4px;
+    min-width:0;
+}
+
+.ff-ott .ff-provider-copy strong{
+    color:var(--text);
+    font-size:13px;
+    font-weight:650;
+}
+
+.ff-ott .ff-provider-info{
+    color:var(--mute);
+    font-size:11px;
+    line-height:1.4;
+    overflow-wrap:anywhere;
+}
+
+@media(max-width:600px){
+    .ff-ott .ff-provider-premium-strip{
+        padding:13px;
+    }
+
+    .ff-ott .ff-provider-premium-strip a.ff-provider-icon{
+        min-width:135px;
+        max-width:100%;
+    }
+}
+
+
+/* FeelFlix: three-column cinematic trailer layout */
+.ff-ott .ff-stage {
+    display: grid;
+    grid-template-columns: minmax(150px, 0.85fr) minmax(0, 2.2fr) minmax(180px, 0.95fr);
+    gap: 18px;
+    align-items: stretch;
+    margin-top: 22px;
+}
+
+.ff-ott .ff-poster-panel,
+.ff-ott .ff-trailer-panel,
+.ff-ott .ff-support-panel {
+    min-width: 0;
+    padding: 14px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.ff-ott .ff-stage h3 {
+    font-size: 15px;
+    margin-bottom: 12px;
+}
+
+.ff-ott .ff-poster {
+    width: 100%;
+    aspect-ratio: 2 / 3;
+}
+
+.ff-ott .ff-trailer-panel iframe {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 9px;
+    background: #000;
+}
+
+.ff-ott .ff-support-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+}
+
+.ff-ott .ff-support-block {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.ff-ott .ff-support-block + .ff-support-block {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+
+.ff-ott .ff-support-block ul {
+    display: block;
+    padding-left: 18px;
+    list-style: disc;
+}
+
+.ff-ott .ff-support-block li {
+    margin-bottom: 7px;
+}
+
+.ff-ott .ff-support-block p {
+    margin: 8px 0;
+}
+
+@media (max-width: 900px) {
+    .ff-ott .ff-stage {
+        grid-template-columns: minmax(130px, 0.8fr) minmax(0, 2fr);
+    }
+
+    .ff-ott .ff-support-panel {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ff-ott .ff-support-block + .ff-support-block {
+        padding-top: 0;
+        border-top: 0;
+        border-left: 1px solid var(--line);
+        padding-left: 16px;
+    }
+}
+
+@media (max-width: 600px) {
+    .ff-ott .ff-stage {
+        grid-template-columns: 1fr;
+    }
+
+    .ff-ott .ff-poster {
+        width: 65%;
+        margin: auto;
+    }
+
+    .ff-ott .ff-support-panel {
+        grid-column: auto;
+        grid-template-columns: 1fr;
+    }
+
+    .ff-ott .ff-support-block + .ff-support-block {
+        padding-top: 14px;
+        border-top: 1px solid var(--line);
+        border-left: 0;
+        padding-left: 0;
+    }
+}
+
+/* FeelFlix: premium glassmorphism poster and trailer layout */
+.ff-ott {
+    background:
+        radial-gradient(ellipse at 15% 10%, rgba(120, 95, 180, 0.20), transparent 42%),
+        radial-gradient(ellipse at 85% 35%, rgba(65, 125, 190, 0.16), transparent 45%),
+        linear-gradient(145deg, #17151d, #211e29 55%, #151820);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 22px;
+    box-shadow: 0 24px 70px rgba(0, 0, 0, 0.38);
+}
+
+.ff-ott .ff-stage {
+    display: grid;
+    grid-template-columns: minmax(150px, 0.75fr) minmax(0, 2.25fr);
+    gap: 20px;
+    align-items: stretch;
+    margin-top: 24px;
+}
+
+.ff-ott .ff-poster-panel,
+.ff-ott .ff-trailer-panel {
+    min-width: 0;
+    padding: 17px;
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(
+        145deg,
+        rgba(255, 255, 255, 0.13),
+        rgba(255, 255, 255, 0.035)
+    );
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 18px;
+    box-shadow:
+        0 18px 45px rgba(0, 0, 0, 0.28),
+        inset 0 1px 0 rgba(255, 255, 255, 0.13);
+    backdrop-filter: blur(22px) saturate(155%);
+    -webkit-backdrop-filter: blur(22px) saturate(155%);
+}
+
+.ff-ott .ff-poster-panel::before,
+.ff-ott .ff-trailer-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto;
+    height: 1px;
+    background: linear-gradient(
+        90deg,
+        transparent,
+        rgba(255, 255, 255, 0.45),
+        transparent
+    );
+    pointer-events: none;
+}
+
+.ff-ott .ff-stage h3 {
+    position: relative;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.7px;
+    color: rgba(255, 255, 255, 0.88);
+    margin: 0 0 14px;
+}
+
+.ff-ott .ff-poster {
+    display: block;
+    width: 100%;
+    aspect-ratio: 2 / 3;
+    object-fit: cover;
+    border-radius: 12px;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+}
+
+.ff-ott .ff-trailer-panel iframe {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 13px;
+    background: #080808;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.30);
+}
+
+@media (max-width: 640px) {
+    .ff-ott .ff-stage {
+        grid-template-columns: 1fr;
+        gap: 15px;
+    }
+
+    .ff-ott .ff-poster {
+        width: min(65%, 260px);
+        margin: 0 auto;
+    }
+
+    .ff-ott .ff-poster-panel,
+    .ff-ott .ff-trailer-panel {
+        padding: 14px;
+    }
+}

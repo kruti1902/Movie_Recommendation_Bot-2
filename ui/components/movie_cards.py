@@ -1,4 +1,3 @@
-
 """
 FeelFlix - Movie Cards
 
@@ -12,9 +11,7 @@ TMDB_IMAGE_BASE_URL = "https://image.tmdb.org/t/p/w500"
 
 
 def get_poster_url(poster_path):
-    """
-    Convert a TMDB poster path into a complete image URL.
-    """
+    """Convert a TMDB poster path into a complete image URL."""
 
     if not poster_path:
         return None
@@ -30,10 +27,8 @@ def get_poster_url(poster_path):
     return f"{TMDB_IMAGE_BASE_URL}/{poster_path.lstrip('/')}"
 
 
-def display_movie_card(movie):
-    """
-    Display one movie as a card.
-    """
+def display_movie_card(movie, index=0):
+    """Display one movie card with a detail-page action."""
 
     if not isinstance(movie, dict):
         return
@@ -44,16 +39,11 @@ def display_movie_card(movie):
 
         with poster_column:
 
-            poster_url = get_poster_url(
-                movie.get("poster_path")
-            )
+            poster_url = get_poster_url(movie.get("poster_path"))
 
             if poster_url:
                 try:
-                    st.image(
-                        poster_url,
-                        use_container_width=True
-                    )
+                    st.image(poster_url, use_container_width=True)
                 except Exception:
                     st.caption("Poster unavailable")
             else:
@@ -88,10 +78,7 @@ def display_movie_card(movie):
             if genres:
                 st.write("**Genres:** " + ", ".join(map(str, genres)))
 
-            overview = (
-                movie.get("storyline")
-                or movie.get("overview")
-            )
+            overview = movie.get("storyline") or movie.get("overview")
 
             if overview:
                 st.write(overview)
@@ -111,9 +98,7 @@ def display_movie_card(movie):
                 emotions = [emotions]
 
             if emotions:
-                st.write(
-                    "**Emotions:** " + ", ".join(map(str, emotions))
-                )
+                st.write("**Emotions:** " + ", ".join(map(str, emotions)))
 
             intensity = movie.get("emotional_intensity")
 
@@ -130,11 +115,17 @@ def display_movie_card(movie):
             if score is not None:
                 st.caption(f"FeelFlix match score: {score}")
 
+            if st.button(
+                "View Details",
+                key=f"movie_details_{movie.get('id', title)}_{index}",
+                use_container_width=True,
+            ):
+                st.session_state.selected_movie_detail = movie
+                st.rerun()
+
 
 def display_movie_cards(recommendations):
-    """
-    Display multiple recommended movies.
-    """
+    """Display multiple recommended movies."""
 
     if not recommendations:
         st.info(
@@ -152,4 +143,4 @@ def display_movie_cards(recommendations):
 
         st.markdown(f"**Recommendation {index}**")
 
-        display_movie_card(movie)
+        display_movie_card(movie, index=index)
